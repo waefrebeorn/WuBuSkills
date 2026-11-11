@@ -1,3 +1,5 @@
+> ⚠ **Third-party fork, kept for reference.** this repository contains the unmodified work of **NVIDIA Agent Skills** (NVIDIA). It is NOT a ~WuBu~ project, is presented with its original branding intact, and is archived as-is. The ~WuBu~ AGI lives in [waefrebeorn/WuBuOS](https://github.com/waefrebeorn/WuBuOS.git).
+
 <!-- SPDX-License-Identifier: Apache-2.0 AND CC-BY-4.0 -->
 <!-- Copyright (c) 2026 NVIDIA Corporation. All rights reserved. -->
 
