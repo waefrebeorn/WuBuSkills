@@ -2,8 +2,15 @@
   "actions": {
     "evaluate": {
       "automl_default_parameters": [
-        "evaluate.vision.fps"
+        "dataset.system_prompt",
+        "generation.frequency_penalty",
+        "generation.max_tokens",
+        "generation.presence_penalty",
+        "generation.repetition_penalty",
+        "generation.temperature",
+        "vision.num_frames"
       ],
+      "backend": "cosmos-rl",
       "automl_disabled_parameters": [
         "evaluate",
         "evaluate.dataset",
@@ -23,6 +30,26 @@
       "schema_action": "evaluate",
       "spec_template": "references/spec_template_evaluate.yaml"
     },
+    "inference": {
+      "automl_default_parameters": [],
+      "backend": "cosmos-rl",
+      "automl_disabled_parameters": [],
+      "core_module": "cosmos-rl",
+      "path": "schemas/inference.schema.json",
+      "popular": {},
+      "schema_action": "inference",
+      "spec_template": "references/spec_template_inference.yaml"
+    },
+    "quantize": {
+      "automl_default_parameters": [],
+      "backend": "cosmos-rl",
+      "automl_disabled_parameters": [],
+      "core_module": "cosmos-rl",
+      "path": "schemas/quantize.schema.json",
+      "popular": {},
+      "schema_action": "quantize",
+      "spec_template": "references/spec_template_quantize.yaml"
+    },
     "train": {
       "automl_default_parameters": [
         "custom.vision.fps",
@@ -33,6 +60,7 @@
         "train.optm_decay_type",
         "train.optm_lr"
       ],
+      "backend": "cosmos-rl",
       "automl_disabled_parameters": [
         "custom",
         "custom.train_dataset",
@@ -58,6 +86,8 @@
       ],
       "core_module": "cosmos-rl",
       "path": "schemas/train.schema.json",
+      "metadata_schema": "schemas/cosmos-job-metadata.schema.json",
+      "planner_request_schema": "schemas/train_request.schema.json",
       "popular": {
         "train": {
           "compile": false,
@@ -71,7 +101,10 @@
   },
   "automl_enabled": true,
   "failures": {},
-  "model": "cosmos-rl",
-  "network_arch": "cosmos-rl",
+  "model": "cosmos-reason",
+  "metadata_schemas": {
+    "job": "schemas/cosmos-job-metadata.schema.json"
+  },
+  "network_arch": "cosmos-reason",
   "schema_version": 1
 }

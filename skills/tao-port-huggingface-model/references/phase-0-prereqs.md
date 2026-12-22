@@ -18,6 +18,18 @@ Full Phase 0 commands and content for the `tao-port-huggingface-model` skill —
 
 ## Phase 0 — Prerequisites Check
 
+Use this reference only when the parent `SKILL.md` points here for the current task. If this file conflicts with current `SKILL.md`, `skill_info.yaml`, schemas, or platform/model skills, the current authoritative source wins.
+
+## Contents
+
+- Phase 0 — Prerequisites Check
+  - Workflow-specific checks
+  - GPU host runtime — delegate to tao-setup-nvidia-gpu-host
+  - NGC registry login (TAO-Toolkit-specific)
+  - Ask the user for the TAO Toolkit container images
+  - Pull and prepare the TAO Toolkit images
+
+
 Before starting any work, verify the system has all required infrastructure. **Hard stop if any check fails — resolve before proceeding.**
 
 ### Workflow-specific checks
@@ -38,9 +50,9 @@ by this workflow. Invoke its `--check-only` mode; on failure, ask the user to
 authorize the install, then re-run.
 
 ```bash
-TAO_SKILL_BANK_ROOT="${TAO_SKILL_BANK_PATH:-${TAO_SKILL_BANK_ROOT:-$PWD}}"
-SETUP_SCRIPT="${TAO_SKILL_BANK_ROOT}/platform/tao-setup-nvidia-gpu-host/scripts/setup-nvidia-gpu-host.sh"
-[ -x "$SETUP_SCRIPT" ] || SETUP_SCRIPT="${TAO_SKILL_BANK_ROOT}/skills/tao-setup-nvidia-gpu-host/scripts/setup-nvidia-gpu-host.sh"
+# Resolve the skill bank root and use the GPU-host skill's bundled installer.
+SB="${TAO_SKILL_BANK_PATH:-${TAO_SKILL_BANK_ROOT:-$PWD}}"
+SETUP_SCRIPT="${SB}/skills/platform/tao-setup-nvidia-gpu-host/scripts/setup-nvidia-gpu-host.sh"
 
 bash "$SETUP_SCRIPT" --backend docker --check-only || {
   echo "MISSING: TAO GPU host runtime not ready."
@@ -58,14 +70,13 @@ moment that skill bumps.
 ### NGC registry login (TAO-Toolkit-specific)
 
 ```bash
+set -a; source /path/to/.env; set +a   # omit if already exported
 # NGC Docker registry authentication (required to pull the TAO Toolkit container images from nvcr.io)
-docker login nvcr.io
-# Username: $oauthtoken
-# Password: <NGC API Key>
+echo "$NGC_KEY" | docker login nvcr.io -u '$oauthtoken' --password-stdin
 # Verify: should print "Login Succeeded"
 ```
 
-**NGC API Key:** required to pull the TAO Toolkit container images from `nvcr.io`. If the user does not have one, they must generate it at https://ngc.nvidia.com/setup/api-key. The login uses `$oauthtoken` as the username (literal string) and the NGC API key as the password.
+**NGC API Key:** required to pull the TAO Toolkit container images from `nvcr.io`. If the user does not have one, they must generate it at https://ngc.nvidia.com/setup/api-key. The login uses `$oauthtoken` as the username (literal string) and `NGC_KEY` as the password.
 
 **Checklist:**
 - [ ] Python >= 3.10 installed
@@ -89,7 +100,7 @@ Prompt the user with:
 > 2. **tao-deploy image** (required) — typically `nvcr.io/<org>/tao-toolkit:<version>-deploy` or `nvcr.io/<org>/tao-toolkit-deploy:<rc-tag>-multiarch`.
 > 3. **tao-dataservices image** (optional — only required if Phase 2.4 finds annotation-converter work) — typically `nvcr.io/<org>/tao-toolkit:<version>-data-services` or `nvcr.io/<org>/tao-toolkit-ds:<rc-tag>-multiarch`.
 >
-> tao-core does not require its own image — the public `nvcr.io/nvidia/pytorch:24.03-py3` image is used directly for tao-core smoke tests, or the prepared tao-pytorch image is reused.
+> tao-core does not require its own image — the public `nvcr.io/nvidia/pytorch:24.03-py3` image is used directly for tao-core smoke tests, or the prepared tao-pytorch image is reused. <!-- unpinned: example public NGC base image -->
 
 Capture the answers into shell variables for the rest of Phase 0:
 

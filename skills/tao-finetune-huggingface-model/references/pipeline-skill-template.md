@@ -16,6 +16,22 @@ limitations under the License.
 
 # Pipeline Rerun Skill Template
 
+Use this reference only when the parent `SKILL.md` points here for the current task. If this file conflicts with current `SKILL.md`, `skill_info.yaml`, schemas, or platform/model skills, the current authoritative source wins.
+
+## Contents
+
+- Path
+- Generation
+- Template
+- 1. Build image (once)
+- 2. Prepare data
+- 3. Smoke test (1 step on real data)
+- 4. Baseline (zero-shot) eval
+- 5. Full training
+- 6. Post-train eval + 5 inference samples
+- Sanity checks before returning
+
+
 Step 6 of `tao-finetune-huggingface-model` emits a self-contained "rerun this run" skill so the
 user (or any agent) can re-execute the pipeline without going through research +
 code generation again.
@@ -27,8 +43,8 @@ code generation again.
 ```
 
 `<output_dir>` resolves from `config.yaml`. The skill lives under `skills/`, not
-`.claude/skills/`, so it isn't tied to a specific agent runtime — anything that
-reads SKILL.md (Claude Code, a shell script, a human) can pick it up.
+an agent-runtime cache, so it is portable — anything that reads `SKILL.md` can
+pick it up.
 
 ## Generation
 
@@ -102,9 +118,9 @@ Required:
 Put secrets in `.env` at the project root:
 
 ```
-export HF_TOKEN=hf_xxx
-export WANDB_API_KEY=xxx
-export WANDB_PROJECT=<project>
+HF_TOKEN=hf_xxx
+WANDB_API_KEY=xxx
+WANDB_PROJECT=<project>
 ```
 
 ## Run
@@ -117,7 +133,7 @@ inside the container is safe and keeps outputs in `checkpoints/`, `logs/`,
 convention as `tao-finetune-huggingface-model/references/docker-runs.md`.
 
 ```bash
-source .env
+set -a; source .env; set +a
 
 # 1. Build image (once)
 docker build -t run-<model_short_name>:latest .
@@ -125,7 +141,7 @@ docker build -t run-<model_short_name>:latest .
 # 2. Prepare data
 docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
+  -e HF_TOKEN \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd):/workspace \
   run-<model_short_name>:latest \
@@ -134,7 +150,7 @@ docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
 # 3. Smoke test (1 step on real data)
 docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN -e WANDB_MODE=disabled \
+  -e HF_TOKEN -e WANDB_MODE=disabled \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd):/workspace \
   run-<model_short_name>:latest \
@@ -143,7 +159,7 @@ docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
 # 4. Baseline (zero-shot) eval
 docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
+  -e HF_TOKEN \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd):/workspace \
   run-<model_short_name>:latest \
@@ -153,8 +169,8 @@ docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
 # 5. Full training
 docker run -d --name run_train --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
-  -e WANDB_API_KEY=$WANDB_API_KEY -e WANDB_PROJECT=$WANDB_PROJECT \
+  -e HF_TOKEN \
+  -e WANDB_API_KEY -e WANDB_PROJECT=$WANDB_PROJECT \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd):/workspace \
   run-<model_short_name>:latest \
@@ -164,7 +180,7 @@ docker logs -f run_train
 # 6. Post-train eval + 5 inference samples
 docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
+  -e HF_TOKEN \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd):/workspace \
   run-<model_short_name>:latest \
@@ -178,9 +194,11 @@ docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
 (LoRA only — insert between steps 5 and 6:)
 
 ```bash
+set -a; source .env; set +a
+
 docker run --rm --gpus all --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
+  -e HF_TOKEN \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd):/workspace \
   run-<model_short_name>:latest \

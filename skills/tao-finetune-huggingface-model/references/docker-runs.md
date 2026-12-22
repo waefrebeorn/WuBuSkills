@@ -16,6 +16,25 @@ limitations under the License.
 
 # Docker Run Catalog
 
+Use this reference only when the parent `SKILL.md` points here for the current task. If this file conflicts with current `SKILL.md`, `skill_info.yaml`, schemas, or platform/model skills, the current authoritative source wins.
+
+## Contents
+
+- Why `--entrypoint /bin/bash -lc "..."`
+- Why `--shm-size=16g`
+- Why `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`
+- Why `--user $(id -u):$(id -g)` (and a writable HF_HOME)
+- 1. Build image (once)
+- 2. Prepare data
+- 3. Smoke test (1 step on real data)
+- 4. Baseline (zero-shot) eval
+- 5. Full training (detached)
+- 6. LoRA merge (VLM only)
+- 7. Post-training eval
+- 8. Inference samples (5 held-out)
+- Defaults summary
+
+
 Canonical `docker run` invocations used across the pipeline. All commands assume
 the image was built once with `docker build -t run-<short>:latest .`. All commands
 mount `$OUTPUT_DIR` (or `$(pwd)` when invoked from a generated rerun skill) at
@@ -99,10 +118,13 @@ docker build -t run-<short>:latest .
 
 ## 2. Prepare data
 
+Steps 3-8 below assume the same load line as this block.
+
 ```bash
+set -a; source /path/to/.env; set +a   # omit if already exported
 docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
+  -e HF_TOKEN \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd)/$OUTPUT_DIR:/workspace \
   run-<short>:latest \
@@ -120,7 +142,7 @@ For `source = local`, also bind-mount the dataset path read-only:
 ```bash
 docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN -e WANDB_MODE=disabled \
+  -e HF_TOKEN -e WANDB_MODE=disabled \
   -e HF_HOME=/workspace/.cache/huggingface \
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   -v $(pwd)/$OUTPUT_DIR:/workspace \
@@ -140,7 +162,7 @@ Any failure → STOP. Do not launch full training.
 ```bash
 docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
+  -e HF_TOKEN \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd)/$OUTPUT_DIR:/workspace \
   run-<short>:latest \
@@ -155,8 +177,8 @@ Skip if `skip_baseline: true` in `config.yaml`.
 ```bash
 docker run -d --name hft_train --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
-  -e WANDB_API_KEY=$WANDB_API_KEY -e WANDB_PROJECT=$WANDB_PROJECT \
+  -e HF_TOKEN \
+  -e WANDB_API_KEY -e WANDB_PROJECT=$WANDB_PROJECT \
   -e WANDB_RUN_NAME=$WANDB_RUN_NAME \
   -e HF_HOME=/workspace/.cache/huggingface \
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
@@ -174,7 +196,7 @@ Multi-GPU: prepend `torchrun --nproc_per_node=$gpu_count` to `python train.py`.
 ```bash
 docker run --rm --gpus all --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
+  -e HF_TOKEN \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd)/$OUTPUT_DIR:/workspace \
   run-<short>:latest \
@@ -190,7 +212,7 @@ Subsequent eval / infer / push must use `checkpoints/merged` instead of
 ```bash
 docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
+  -e HF_TOKEN \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd)/$OUTPUT_DIR:/workspace \
   run-<short>:latest \
@@ -205,7 +227,7 @@ For LoRA, replace `checkpoints/final` → `checkpoints/merged`.
 ```bash
 docker run --rm --gpus all --shm-size=16g --entrypoint /bin/bash \
   --user $(id -u):$(id -g) \
-  -e HF_TOKEN=$HF_TOKEN \
+  -e HF_TOKEN \
   -e HF_HOME=/workspace/.cache/huggingface \
   -v $(pwd)/$OUTPUT_DIR:/workspace \
   run-<short>:latest \

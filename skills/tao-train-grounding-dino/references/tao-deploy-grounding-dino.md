@@ -6,6 +6,13 @@ Supported actions: `gen_trt_engine`, `evaluate`, `inference`.
 
 ## Quick Start
 
+Set the deploy container once at the top of the session — every command below
+uses it:
+
+```bash
+TAO_DEPLOY_IMAGE=nvcr.io/nvidia/tao/tao-toolkit:7.3.0-deploy  # versions-key: images.tao_toolkit.deploy
+```
+
 ### Generate TensorRT Engine
 
 ```bash
@@ -13,7 +20,7 @@ docker run --gpus all --rm --shm-size=16g \
   -v /path/to/specs:/specs \
   -v /path/to/export:/models \
   -v /path/to/results:/results \
-  nvcr.io/nvidia/tao/tao-toolkit:6.26.3-deploy \
+  "$TAO_DEPLOY_IMAGE" \
   grounding_dino gen_trt_engine -e /specs/grounding-dino_deploy_gen_trt_engine.yaml
 ```
 
@@ -24,7 +31,7 @@ docker run --gpus all --rm --shm-size=16g \
   -v /path/to/specs:/specs \
   -v /path/to/eval:/data \
   -v /path/to/results:/results \
-  nvcr.io/nvidia/tao/tao-toolkit:6.26.3-deploy \
+  "$TAO_DEPLOY_IMAGE" \
   grounding_dino evaluate -e /specs/grounding-dino_deploy_evaluate.yaml
 ```
 
@@ -35,7 +42,7 @@ docker run --gpus all --rm --shm-size=16g \
   -v /path/to/specs:/specs \
   -v /path/to/inference:/data \
   -v /path/to/results:/results \
-  nvcr.io/nvidia/tao/tao-toolkit:6.26.3-deploy \
+  "$TAO_DEPLOY_IMAGE" \
   grounding_dino inference -e /specs/grounding-dino_deploy_inference.yaml
 ```
 
@@ -67,7 +74,7 @@ Direct TAO Launcher spelling is `tao deploy grounding_dino gen_trt_engine`, `tao
 | `inference` | Inference image folder list | `dataset.infer_data_sources.image_dir` |
 | `inference` | Prompt captions | `dataset.infer_data_sources.captions` |
 
-For direct Docker runs, mount input folders at the same paths used in the spec. For chained jobs, map exported ONNX artifacts into `gen_trt_engine.onnx_file` and map the engine artifact into `evaluate.trt_engine` or `inference.trt_engine` where those actions are available.
+For direct Docker runs, mount input folders at the same paths used in the spec. If the source data is packaged as `images.tar.gz`, extract it first and point `image_dir` at the extracted image folder. For chained jobs, map exported ONNX artifacts into `gen_trt_engine.onnx_file` and map the engine artifact into `evaluate.trt_engine` or `inference.trt_engine` where those actions are available. `gen_trt_engine.trt_engine` is the generated output path, not an upstream input artifact.
 
 ## Spec Overrides
 
@@ -87,7 +94,9 @@ Model-specific notes:
 
 - For inference, always set `dataset.infer_data_sources.captions`; these are the text prompts used for open-vocabulary detection.
 - Use FP16 for starter-kit TensorRT builds unless an explicit precision requirement says otherwise.
-- Carry transformer structure fields from export, including backbone, feature levels, encoder/decoder layers, and query count.
+- Carry transformer structure fields from export, including backbone, feature
+  levels, encoder/decoder layers, `num_queries`, `num_select`, and
+  `max_text_len`.
 
 ## Job Chain Mapping
 

@@ -1,8 +1,8 @@
 ---
 name: tao-route-visual-changenet-samples
 description: Routes the weakest VCN samples (output of `tao-analyze-gaps-visual-changenet`) into per-augmentation-module
-  subsets — one parquet for k-NN mining, one for AnomalyGen (Cosmos SDG) — based on each module's label eligibility. Use as the
-  immediate next step after DEFT gap analysis in a VCN AOI SDA iteration.
+  subsets based on each module's label eligibility. Use when the user asks to "route VCN gap samples", "split AOI gaps for
+  k-NN mining and AnomalyGen", or prepare the immediate next step after DEFT gap analysis in a VCN AOI SDA iteration.
 license: Apache-2.0
 compatibility: Standalone — no external runtime requirements.
 metadata:
@@ -19,6 +19,8 @@ tags:
 
 # TAO VCN Sample Routing Skill
 
+> **Standalone install?** If this session was not initialized by the TAO skill bank plugin, run the `tao-setup` skill first (host preflight, credentials, cross-skill discovery).
+
 You are the dispatcher between gap analysis and the augmentation modules in a VCN AOI SDA pipeline. Each augmentation module can only act on labels it knows how to handle:
 
 - **k-NN Mining** can only mine real-image neighbors for labels that already exist in the **source pool CSV**. There is no point looking for `SHIFT` neighbors if the pool has no `SHIFT` rows.
@@ -32,10 +34,10 @@ The work is intentionally trivial: read a parquet, do two `.isin(...)` filters, 
 
 ## Inputs
 
-1. **`gaps_parquet`** — the gap-analysis output (typically `<exp_dir>/rca_results/<timestamp>/gaps.parquet` from `tao-analyze-gaps-visual-changenet`). Required columns: `filepath`, `label`. Other columns (`siamese_score`, `weakness`) are preserved verbatim.
+1. **`gaps_parquet`** — the gap-analysis output (typically `<exp_dir>/rca_results/<timestamp>/kpi_gaps.parquet` from `tao-analyze-gaps-visual-changenet`). Required columns: `filepath`, `label`. Other columns (`siamese_score`, `weakness`) are preserved verbatim.
 2. **`source_pool_csv`** — VCN-format mining source pool CSV with a `label` column. Empty string or non-existent path is allowed; the mining subset will simply be empty in that case.
 3. **Output directory** — where the two routed parquets, the summary, and the report are written. Default: a timestamped folder under the gap-analysis result directory: `<rca_result_dir>/routing_results/<timestamp>/`.
-4. **`anomalygen_supported_labels`** *(optional)* — override the default AnomalyGen-eligible label set. Default: `{"PASS", "EXCESS_SOLDER", "MISSING", "BRIDGE"}`. **Warning:** This must stay in sync with `ANOMALYGEN_SUPPORTED_LABELS` in `mdo-kratos-workflows/pipelines/sda/routing.py` and the AnomalyGen integration's actual generator coverage. Adding a new defect class to AnomalyGen means adding it here too.
+4. **`anomalygen_supported_labels`** *(optional)* — override the default AnomalyGen-eligible label set. Default: `{"PASS", "EXCESS_SOLDER", "MISSING", "BRIDGE"}`. **Warning:** This must stay in sync with the AnomalyGen integration's actual generator coverage. Adding a new defect class to AnomalyGen means adding it here too.
 
 ---
 
@@ -119,7 +121,7 @@ After both subsets are written, verify:
 
 ## Reference Python Recipe
 
-This is the exact computation, lifted from `mdo-kratos-workflows/pipelines/sda/routing.py`. Run as a single Python script via Bash; it produces every artifact except the report.
+This is the exact computation. Run as a single Python script via Bash; it produces every artifact except the report.
 
 ```python
 import os
@@ -183,7 +185,7 @@ print(summary_text.strip())
 
 ## Outputs
 
-Write everything into a timestamped folder. The packaging hook will copy `routing_config/` and `claude_session.jsonl` automatically when `Routing_Report.md` is written.
+Write everything into a timestamped folder. Any runtime packaging hook may add `routing_config/` and session-capture artifacts after `Routing_Report.md` is written.
 
 ```
 <output_dir>/routing_results/YYYY-MM-DD_HHMMSS/
@@ -192,7 +194,7 @@ Write everything into a timestamped folder. The packaging hook will copy `routin
 ├── anomalygen_gaps.parquet     # Subset routed to AnomalyGen (Cosmos SDG)
 ├── routing_summary.txt         # Plain-text per-label breakdown
 ├── routing_config/             # Auto-copied by hook
-└── claude_session.jsonl        # Auto-copied by hook
+└── session log/artifacts       # Optional, runtime-dependent packaging capture
 ```
 
 At the start of the run, get the real timestamp by running `date +%Y-%m-%d_%H%M%S` in Bash. If the user specifies a custom output path, use it directly but maintain the internal layout.
@@ -251,7 +253,7 @@ match any module's expected canonicalization".)
 
 ## 6. Recommended Actions
 1. **If any labels are dropped**: seed the source pool with that label, OR extend
-   `ANOMALYGEN_SUPPORTED_LABELS` (and the AnomalyGen generator coverage).
+   `anomalygen_supported_labels` (and the AnomalyGen generator coverage).
 2. **If source pool is missing**: provide `source_pool_csv` to enable the Mining branch.
    Without it, half of the augmentation pipeline is dark.
 3. **If AnomalyGen subset is empty**: gap analysis only surfaced labels AnomalyGen cannot

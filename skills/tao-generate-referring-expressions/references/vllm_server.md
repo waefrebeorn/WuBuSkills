@@ -1,5 +1,22 @@
 # vLLM Server Setup for Vision-Language Models
 
+Use this reference only when the parent `SKILL.md` points here for the current task. If this file conflicts with current `SKILL.md`, `skill_info.yaml`, schemas, or platform/model skills, the current authoritative source wins.
+
+## Contents
+
+- 1. Prerequisites
+- 2. Install vLLM
+  - Option A — Docker (default, recommended)
+  - Option B — `pip` (host install, advanced)
+- 3. Pick a VLM checkpoint
+- 4. Launch the server
+  - Option A — Docker (default, recommended)
+  - Option B — `pip` install (host launch, advanced)
+- 5. Verify the endpoint
+- 6. Wire the server into the pipeline
+- Common issues
+
+
 This guide walks the user through standing up a self-hosted [vLLM](https://github.com/vllm-project/vllm) server that exposes an OpenAI-compatible `/v1/chat/completions` endpoint for vision-language models (VLMs). Once the server is running, point the pipeline at it with `vlm.backend: "openai"` and the matching `base_url` / `model_name` / `api_key` values.
 
 ## 1. Prerequisites
@@ -34,7 +51,7 @@ vLLM supports many vision models; the pipelines just need an OpenAI-compatible c
 | Qwen3-VL-8B-Instruct | `Qwen/Qwen3-VL-8B-Instruct` | Newer Qwen3 family |
 | Qwen3-VL-235B-A22B-Instruct | `Qwen/Qwen3-VL-235B-A22B-Instruct` | MoE; requires serious hardware |
 
-If the chosen repo is gated, accept its license on the HuggingFace web UI first, then `export HF_TOKEN=<your_token>` before launching.
+If the chosen repo is gated, accept its license on the HuggingFace web UI first, then make `HF_TOKEN` available in your session before launching.
 
 ## 4. Launch the server
 
@@ -43,9 +60,10 @@ Use the launcher that matches the install path. Both commands listen on `0.0.0.0
 ### Option A — Docker (default, recommended)
 
 ```bash
+set -a; source /path/to/.env; set +a   # omit if already exported
 docker run --runtime nvidia --gpus all \
     -p 8000:8000 \
-    -e HF_TOKEN=<your_hf_token> \
+    -e HF_TOKEN \
     -v ~/.cache/huggingface:/root/.cache/huggingface \
     vllm/vllm-openai:latest \
     --model Qwen/Qwen3-VL-8B-Instruct \
@@ -58,7 +76,7 @@ docker run --runtime nvidia --gpus all \
 ### Option B — `pip` install (host launch, advanced)
 
 ```bash
-export HF_TOKEN=<your_hf_token>          # only required for gated models
+set -a; source /path/to/.env; set +a   # omit if already exported
 
 vllm serve Qwen/Qwen3-VL-8B-Instruct \
     --host 0.0.0.0 \

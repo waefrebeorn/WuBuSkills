@@ -16,6 +16,17 @@ limitations under the License.
 
 # PROGRESS.md Tracking Reference
 
+Use this reference only when the parent `SKILL.md` points here for the current task. If this file conflicts with current `SKILL.md`, `skill_info.yaml`, schemas, or platform/model skills, the current authoritative source wins.
+
+## Contents
+
+- When to update PROGRESS.md
+- PROGRESS.md Template
+- Entry format conventions
+- Minimal helper for updating PROGRESS.md
+- Minimum content per phase
+
+
 The skill maintains `PROGRESS.md` in `output_dir/` throughout the run. It is the living journal
 of what was done, what was attempted, and what broke — visible to the user in real time.
 
@@ -81,7 +92,7 @@ will see the debugging trail, not just the final scripts.
 - {{TIMESTAMP}} ✅ 635 GB disk free (≥ 40 GB required)
 - {{TIMESTAMP}} ✅ HF_TOKEN valid for {{MODEL_ID}}
 - {{TIMESTAMP}} ✅ GPU: A100-SXM4-80GB, driver 560.35.05, 1 GPU, 80 GB VRAM
-- {{TIMESTAMP}} ✅ NGC image selected: `nvcr.io/nvidia/pytorch:24.09-py3` (CUDA 12.6, PyTorch 2.5.0)
+- {{TIMESTAMP}} ✅ NGC image selected: `nvcr.io/nvidia/pytorch:24.09-py3` (CUDA 12.6, PyTorch 2.5.0) <!-- unpinned: example log entry -->
 - {{TIMESTAMP}} ✅ Wrote `meta/phase1_hardware.yaml`
 
 ## Phase 2 — Container Setup

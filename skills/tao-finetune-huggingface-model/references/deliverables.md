@@ -16,6 +16,23 @@ limitations under the License.
 
 # Deliverables & README Reference
 
+Use this reference only when the parent `SKILL.md` points here for the current task. If this file conflicts with current `SKILL.md`, `skill_info.yaml`, schemas, or platform/model skills, the current authoritative source wins.
+
+## Contents
+
+- Final Directory Layout (what the user sees)
+- README.md Template (generated in Phase 4)
+- Edit .env — add HF_TOKEN and WANDB_API_KEY
+- Prepare data (one-time)
+- Zero-shot baseline (optional but recommended)
+- Train
+- Evaluate, run inference samples, build report
+- or: docker run ... pytest tests/ -v
+- scripts/run.sh Template — Tiered Workflow
+- .env.example Template
+- Phase 10 Update to README
+
+
 Describes the final directory layout the skill produces and the README.md template the user
 gets to run the pipeline. The skill writes README.md during Phase 4 and updates the "Results"
 section during Phase 10.
@@ -203,9 +220,10 @@ All tests must pass before Phase 6 training is allowed to start.
 ### Run stages individually
 
 ```bash
+set -a; source /path/to/.env; set +a   # omit if already exported
 NGC_IMAGE={{NGC_IMAGE}}
 docker run --rm --gpus all --shm-size=16g \
-  -e HF_TOKEN="$HF_TOKEN" -e WANDB_API_KEY="$WANDB_API_KEY" \
+  -e HF_TOKEN -e WANDB_API_KEY \
   -e PYTHONUNBUFFERED=1 -e HF_HUB_DISABLE_XET=1 \
   -v $(pwd):/workspace \
   hft-{{SHORT_NAME}}:0.1.0 \
@@ -281,8 +299,8 @@ HF_CACHE_VOLUME="hft-hf-cache"
 # from minutes to seconds.
 COMMON_FLAGS=(
   --gpus all --shm-size=16g
-  -e HF_TOKEN="${HF_TOKEN:-}"
-  -e WANDB_API_KEY="${WANDB_API_KEY:-}"
+  -e HF_TOKEN
+  -e WANDB_API_KEY
   -e WANDB_PROJECT="${WANDB_PROJECT:-hft-${SHORT}}"
   -e WANDB_RUN_NAME="${WANDB_RUN_NAME:-${SHORT}-$(date +%s)}"
   -e PYTHONUNBUFFERED=1
@@ -459,7 +477,7 @@ edited code. No `python -m build`, no reinstall.
 
 ```bash
 # Required — HuggingFace model/dataset access
-HF_TOKEN=hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+HF_TOKEN=<your-huggingface-token>
 
 # Required — Weights & Biases
 WANDB_API_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx

@@ -1,5 +1,6 @@
-# Mining Troubleshooting and Common Pitfalls
+# Troubleshooting and Common Pitfalls
 
+- **Passing `--user $(id -u):$(id -g)` to the container** — kills the run with `KeyError: 'getpwuid(): uid not found: <uid>'` during `transformers`' lazy import chain, before any embedding work starts. Drop the flag; chown outputs back to the host UID via a small `alpine` container afterward (see `references/setup.md`).
 - **Mismatched encoders between target and source embeddings** — the single most common cause of garbage mining output. Both embedding steps must consume the **same** `embedding_spec.yaml`, and any Hydra override that changes `model` / `model_path` / `batch_size` must be applied to *both* invocations or to neither. The hook checks for this.
 - **Skipping an embedding step** — the mining task requires both inputs to contain an embedding column; the raw filepath parquets cannot be fed to it directly.
 - **Missing `label` column with `filter_by_label=true`** — the filter silently no-ops with a warning rather than erroring. If the mined output looks too large or contains cross-label pairs, grep the docker log for the warning and confirm both embedding parquets carry `label`.
@@ -9,5 +10,10 @@
 - **Source pool provided as CSV** — convert to parquet **before** Step 2; the entrypoint only reads parquet. The conversion must preserve `filepath` (and `label` if present).
 - **Path resolution mismatch between host and container** — every parquet path passed in args must be readable inside the container. The simplest fix is the `-v $WORKSPACE:$WORKSPACE` pattern from Setup so paths resolve identically on both sides. If you mount `<host>:<other-path>`, pass the in-container path in the args, not the host one.
 - **No GPU available** — both steps need CUDA. Check `nvidia-smi` once at the top; the entrypoint's error is clear but it surfaces late in a long run.
-- **Image not pulled / wrong tag** — resolve `tao_toolkit.data_services` from `versions.yaml` and `docker pull "$DS_IMAGE"` before the run. The data-services tag declared there is required; the generic `:latest` tag does not contain the AOI-specific embedding/mining entrypoints.
+- **Image not pulled / wrong tag** — use the pinned `DS_IMAGE` (see Setup) and `docker pull "$DS_IMAGE"` before the run. The data-services tag declared there is required; the generic `:latest` tag does not contain the AOI-specific embedding/mining entrypoints.
 - **`topn` × N_targets ≫ source size** — the dedup pass will run out of unique source images and the mined parquet will be much smaller than `topn × N_targets`. This is expected, not a bug; report the actual mined count, not the requested one.
+- **History-aware output is empty or mostly duplicates** — the current weak
+  targets retrieved the same neighborhood as prior iterations. Inspect
+  `mining_history_summary.json`; increase `topn` above the default 5 or expand
+  the source pool. A wider `topn` cannot create variance when the
+  targets and available pool are effectively unchanged.

@@ -1,14 +1,20 @@
 ---
 name: tao-launch-workflow
 description: >-
-  Shared launch intake for any TAO workflow or action. Use when the user wants
-  to run TAO AutoML, train, evaluate, infer, export, generate TensorRT engines,
-  or launch DEFT/workflow jobs on an execution platform.
+  The mandatory pre-launch gate and four-verb execution contract for every TAO
+  workflow or action. Invoke BEFORE launching anything side-effecting — AutoML,
+  train, evaluate, inference, export, TensorRT engine generation, or
+  DEFT/application workflows — on any execution platform. Covers platform
+  selection, credentials, image confirmation, dataset intake, preflight, the
+  launch review, job records, monitoring, and failure/retry classification.
+  Trigger phrases include "train this model", "run AutoML", "launch on
+  SLURM/docker/k8s/brev/virtualenv", "evaluate my checkpoint", "start a TAO
+  job".
 license: Apache-2.0
 compatibility: Requires the packaged TAO skill bank helper scripts.
 metadata:
   author: NVIDIA Corporation
-  version: "0.1.0"
+  version: "0.1.1"
 allowed-tools: Read Bash
 tags:
 - tao
@@ -18,7 +24,38 @@ tags:
 
 # TAO Workflow Launch Intake
 
+> **Standalone install?** If this session was not initialized by the TAO skill bank plugin, run the `tao-setup` skill first (host preflight, credentials, cross-skill discovery).
+
 Use this skill before launching any TAO workflow or model action.
+
+For direct invocation, run the complete-checkout check in
+`references/platform-preflight.md` before Step 0 or any helper. Individual
+skill installs lack shared scripts; stop if the check fails. Use its verified
+`TAO_SKILL_BANK_PATH` for every helper.
+
+## Step 0 — Execution Mode: Card Packs (check first)
+
+Before running a multi-stage application workflow inside this conversation,
+check whether a compiled card pack ships next to the application skill:
+
+```bash
+ls "${TAO_SKILL_BANK_PATH}/skills/applications/<skill>/cards/" 2>/dev/null
+```
+
+- **Pack exists** → prefer the token-efficient path: the pack's `driver.sh`
+  runs the workflow as fresh per-stage sessions (measured 74-91% cheaper than
+  in-conversation execution, and the only mode validated on small models).
+  Read the pack's `README.md` for required env, complete THIS gate's items
+  1-9 for the launch review, then start the pack driver detached instead of
+  executing stages in this conversation. Monitor via the driver log and the
+  run dir's progress marks.
+- **No pack** → execute normally through this gate. If the workflow will be
+  run repeatedly, suggest compiling a pack once with a strong model — see
+  `skills/core/tao-token-efficient-execution` (authoring prompt + contracts).
+
+The card path replaces only in-conversation stage execution; it never skips
+this gate. A pack driver launch is side-effecting work and requires the same
+confirmed launch review.
 
 ## Quick Start
 
@@ -26,6 +63,9 @@ Run the platform helper, ask for platform and monitoring preferences, then run
 the selected platform detail helper before asking for credentials.
 
 ## Non-Negotiable Launch Gate
+
+This gate is model-agnostic. Apply it to every TAO model, data action, and
+application workflow before launching side-effecting work.
 
 Do **not** create runner scripts, launch scripts, compatibility shims,
 workspace folders, state files, logs, or dependency-install side effects until
@@ -43,21 +83,100 @@ Preflight passes only after all of these are true:
 6. Dataset inputs are mapped to concrete spec keys and verified from the
    selected platform's point of view.
 7. Required compute shape fields from the model/workflow skill are known.
+8. Required local tools for the selected data/platform path are present, or the
+   user approved installing the smallest missing dependency and preflight was
+   rerun.
+9. A launch review with image, platform, datasets, compute shape, expected
+   runtime, and any generated/default configuration changes has been shown and
+   confirmed by the user. For AutoML, the launch review must explicitly state
+   recommendation count/budget, max concurrency, algorithm, metric, direction,
+   and searched parameters/ranges even when defaults are used.
 
 If any item is missing, ask for the missing input and stop before generating
 artifacts. This applies to AutoML, normal train/eval/infer/export/TRT, and
 DEFT/application workflows.
 
+When preflight work clears a blocker, keep track of the original user request.
+After the fix, rerun the relevant preflight and continue toward that request;
+do not stop at "blocker fixed" unless the user explicitly asked only for the
+repair.
+
+## The Four-Verb Execution Contract
+
+Once the launch gate passes and the producing model/data skill has authored the
+spec-bundle (schema: `tao-artifacts`), execution is exactly four verbs. Every
+platform skill implements them over its native CLI — the bank ships five
+(`tao-run-on-docker`, `-slurm`, `-kubernetes`, `-brev`, `-virtualenv`), and any
+externally installed platform skill joins the same contract (§ External
+platform skills); nothing else is platform-specific.
+`$BANK` = `${TAO_SKILL_BANK_PATH}`.
+
+- **submit(spec-bundle)** — resolve the data question first: if the inputs are
+  **already readable from the compute frame** (a local path, an existing mount —
+  tier A in place, the common local and the only air-gapped case), there is
+  nothing to stage — record tier A and move on. Invoke `tao-data-io` only on a
+  **frame mismatch** (remote URIs, cross-host paths, PTM fetches, tier-C result
+  uploads). Then lint the assembled command with `redact_secrets.py lint` and
+  **open the record and launch, in that order**:
+  ```bash
+  BANK="$TAO_SKILL_BANK_PATH"
+  if ! JOB_ID=$("$BANK/scripts/tao_job_record.py" open --platform <p> --image <img> \
+    --network-arch <arch> --action <action> --storage-tier <A|B|C> --results-root <root>); then
+    echo "TAO job-record creation failed; do not submit" >&2; exit 1
+  fi
+  [ -n "$JOB_ID" ] || { echo "TAO job-record returned no ID; do not submit" >&2; exit 1; }
+  # <native launch, naming the backend object after $JOB_ID>
+  "$BANK/scripts/tao_job_record.py" mark "$JOB_ID" --state RUNNING --backend-ref <ref>
+  ```
+- **status(id)** — poll the native backend, map to the fixed vocabulary
+  `PENDING RUNNING COMPLETE ERROR CANCELED UNKNOWN`; the native sub-state
+  (`ImagePullBackOff`, `PENDING`-resources, slurm `COMPLETING`) rides in the
+  transition `message`. Never read "what's running" from records — poll the backend.
+- **logs(id, tail)** — native log fetch.
+- **cancel(id)** — native cancel + orphan teardown, then `mark <id> --state CANCELED`.
+
+**Record-then-launch is the ordering invariant.** `open` mints the id and binds
+`results_dir` *before* any launch, and the id it returns is the only handle the
+launch can use — a submit that skipped the gate or the open has no id, so it
+cannot launch. This is what keeps a run recoverable across a context break:
+`results_dir` is recorded before the backend object (which K8s TTL or docker
+`--rm` may later delete) ever exists.
+
+When the producing spec-bundle declares `execution`, preserve it as model-owned
+action semantics across every application that reuses that model skill. The
+selected platform consumes the lifecycle; an application must not copy its
+commands into a private launcher. Platform-independent pre/post commands,
+runtime attestations, helper dependencies, distributed intent, and completion
+evidence belong in the producer's spec-bundle. Scheduler syntax, mounts,
+secrets, timeouts, ranks, and child-exit preservation remain platform-owned.
+
+### External platform skills
+
+No registry, no interface file: a platform skill **declares the contract by
+documenting the four verbs, and you verify by reading** before first use. A
+skill with only native primitives may be used by **inferring** the mapping
+(bank invariants still bind; the mapping goes in the launch review; persist
+what worked). Rules and the no-equivalent hard floor:
+`references/external-platforms.md`.
+
+### Failure analysis & retry
+
+When `status` reaches `ERROR`, read the log tail and **classify before any
+retry** — infrastructure faults are retriable (new record, `--retry-of`, up
+to 10), program faults never are. Full criteria, the two judgment calls
+(device-side asserts, downstream tracebacks), and the post-turn poller
+rules: `references/failure-analysis-retry.md`.
+
 ## Initial Questions
 
-After the user confirms what they want to do, ask for the execution platform
-using the packaged helper. Do not scan platform docs, skill folders, or config
-folders to build the choices.
-
-```bash
-${TAO_SKILL_BANK_PATH:-~/tao-skills-external}/scripts/list_tao_platforms.py \
-  --skill-bank ${TAO_SKILL_BANK_PATH:-~/tao-skills-external} --format text
-```
+After the user confirms what they want to do, ask which **execution platform**
+should run it. Discover the choices from the **platform skills installed in this
+session** — you already see them by name and description (`tao-run-on-docker`,
+`-slurm`, `-kubernetes`, `-brev`, `-virtualenv`, plus any externally installed one such as the
+official `brev-cli` skill). There is no central platform registry to read. If
+your runtime surfaces only the core router skills, list the bank's
+platform skills by reading `skills/platform/tao-run-on-*/SKILL.md` frontmatter
+(name + one-line description) under `${TAO_SKILL_BANK_PATH}`.
 
 Then ask:
 
@@ -90,48 +209,27 @@ and provide the exact durable status command/log path.
 
 ## Missing-Input Prompt Shape
 
-When asking for launch inputs, include concrete examples and both dataset input
-modes. Do not ask only for "dataset root".
+When intake inputs are missing, ask with the exact prompt shape in
+`references/intake-prompts.md` (one consolidated ask, concrete examples,
+no invented defaults).
 
-Use this structure and adapt spec keys to the selected model/action:
+## Implementation Backend Resolution
 
-```text
-I need these launch inputs before I can create specs or runner files:
+After model ownership resolution, inspect the selected model's
+`references/skill_info.yaml`. If it declares `backend_contracts`, resolve the
+implementation before selecting an image or authoring a spec. An explicit
+backend wins when it supports the model/action; otherwise apply the packaged
+`backend_selection` policy and show its rationale. The selected backend
+metadata in `skill_info.yaml` owns its image. The referenced backend contract
+owns the entrypoint, configuration schema, data mappings, topology, checkpoint
+format, output layout, and status behavior. Never use a legacy top-level image
+fallback for a multi-backend frontend, and never treat one backend as a version
+of another.
 
-1. Execution platform: lepton, brev, slurm, local-docker, or kubernetes.
-
-2. Dataset inputs. You can provide either mode:
-   A) Root mode: give train/eval roots and I map required files automatically.
-      Example Cosmos-RL:
-      train_root=/lustre/fsw/.../cosmos/train
-      -> custom.train_dataset.annotation_path=train_root/annotations.json
-      -> custom.train_dataset.media_path=train_root
-   B) Direct spec mode: give the exact config/spec parameters yourself.
-      Example:
-      custom.train_dataset.annotation_path=/lustre/fsw/.../train_annotations.json
-      custom.train_dataset.media_path=/lustre/fsw/.../videos_train.tar.gz
-      custom.val_dataset.annotation_path=/lustre/fsw/.../eval_annotations.json
-      custom.val_dataset.media_path=/lustre/fsw/.../eval_videos/
-
-   Platform examples:
-   - SLURM/Lustre: /lustre/fsw/.../data/train or lustre:///lustre/fsw/.../data/train
-   - Lepton/Brev/Kubernetes: s3://bucket/path/train and s3://bucket/path/eval
-   - local-docker: /data/tao/<model>/train or file:///data/tao/<model>/eval
-
-3. Container image. I will resolve the default from packaged model metadata and
-   show it before launch, for example:
-   default image for <model>/<action>: <resolved container image>
-   Use this image, or provide image=<override> to pin a different TAO build.
-
-4. Compute shape required by the model, for example GPUs/nodes.
-
-5. Required credentials from platform/model docs, for example HF_TOKEN for
-   gated Hugging Face models.
-
-6. Monitoring preference. By default I monitor in this chat and post progress
-   every 5 minutes; choose 1-2 minutes for smoke tests or 10-15 minutes for
-   long training.
-```
+Pass action, backend, and workload hints to the model resolver. When metadata
+declares a backend planner, use it. The shared Cosmos frontend, for example,
+uses `scripts/cosmos_workflow.py plan` to generate backend-native TOML and a
+launch sequence.
 
 ## Container Image Confirmation
 
@@ -139,19 +237,21 @@ Before creating specs, runner scripts, workspaces, logs, state files, or
 submitting a job, resolve the image for the selected model/action:
 
 ```bash
-${TAO_SKILL_BANK_PATH:-~/tao-skills-external}/scripts/resolve_tao_image.py \
-  --skill-bank ${TAO_SKILL_BANK_PATH:-~/tao-skills-external} \
-  --model <network> --action <action> --format text
+"$TAO_SKILL_BANK_PATH/scripts/resolve_tao_image.py" \
+  --skill-bank "$TAO_SKILL_BANK_PATH" \
+  --model <network> --action <action> --backend <auto-or-explicit> \
+  --workload <workload-hint> --format text
 ```
 
-If the helper is unavailable, read `skills/models/<network>/config.json` through
-`SkillBank().get_model_config(network_arch)`. Resolve image fields in this
-order:
+For manual inspection, read the packaged
+`$TAO_SKILL_BANK_PATH/skills/models/<network>/references/skill_info.yaml`.
+If the helper is unavailable, stop before launch. Resolve image fields in this order:
 
-1. `actions.<action>.container_image`
-2. `actions.<action>.image`
-3. top-level `container_image`
-4. top-level `image`
+1. `backend_contracts.<selected-backend>.container_image`, when present
+2. `actions.<action>.container_image`
+3. `actions.<action>.image`
+4. top-level `container_image`
+5. top-level `image`
 
 Show the exact image and ask:
 
@@ -170,20 +270,23 @@ engine generation, and application workflows that submit TAO containers.
 
 ## Credential Filtering
 
-After the user chooses a platform, get the credential list for only that
-platform:
+After the user chooses a platform, get the credential list for **only that
+platform** from the chosen skill itself — its `## Credentials` section and, if
+present, `references/skill_info.yaml` (`required_credentials`, `credential_groups`,
+`optional_credentials`). The launch preflight (`check_tao_launch_preflight.py`)
+reads that same per-skill `skill_info.yaml` to enforce the credential gate; a
+credential-free platform (e.g. Docker) may ship only prose, in which case rely on
+its Preflight section.
 
-```bash
-${TAO_SKILL_BANK_PATH:-~/tao-skills-external}/scripts/list_tao_platforms.py \
-  --skill-bank ${TAO_SKILL_BANK_PATH:-~/tao-skills-external} \
-  --platform <platform> --format text
-```
-
-Ask only for credentials returned by that command, plus model-specific
-credentials from the selected model skill. Do not ask for Lepton credentials on
-SLURM, Kubernetes, or local Docker. Do not ask for SLURM credentials on Lepton,
-Brev, Kubernetes, or local Docker. Ask S3 credentials only when the selected
+Ask only for credentials that platform actually needs, plus model-specific
+credentials from the selected model skill. Do not ask for Brev credentials on
+SLURM, Kubernetes, or Docker. Do not ask for SLURM credentials on Brev,
+Kubernetes, or Docker. Ask S3 credentials only when the selected
 platform and the dataset/result URIs require `s3://` access.
+Credentials may already be present in the process environment or in a
+user-approved secret env file such as `~/.tao/secrets.env` or
+`~/.config/tao/.env`; source such files only when needed and never print,
+grep, cat, paste, or log their contents. Verify only variable presence.
 
 For initial launch intake, ask for required credentials and required credential
 groups only. Treat the helper's optional credentials/settings section as
@@ -198,6 +301,23 @@ using the helper's description and "How to get it" text.
 For SLURM, user-facing prompts should ask for `SSH_KEY_PATH` first. Mention
 `SSH_AUTH_SOCK` only if the user says they already use an SSH agent.
 
+## Dependency Remediation
+
+If a required CLI/library is missing, say exactly what is missing and why it is
+needed, then ask before installing. Examples:
+
+- S3 dataset or results path -> require an S3-capable client such as `aws`.
+- Local Docker path -> require the Docker CLI and the configured Docker
+  network.
+
+After user approval and installation, rerun the same preflight. Do not create
+runner files or launch jobs between the failed check and the rerun.
+
+### Runtime downloads
+
+Follow `references/runtime-downloads.md` for runtime-download rules. Local
+checkpoints do not imply cached packages.
+
 ## Dataset Intake
 
 Accept dataset inputs in either mode:
@@ -209,20 +329,20 @@ Accept dataset inputs in either mode:
 - **Direct spec mode:** the user gives exact spec-key paths when annotations,
   media archives, videos, or image folders live in different places. Preserve
   those keys directly, for example
-  `custom.train_dataset.annotation_path=/lustre/.../train_annotations.json`
-  and `custom.train_dataset.media_path=/lustre/.../videos.tar.gz`.
+  `custom.train_dataset.annotation_path=<TRAIN_ANNOTATION_PATH>`
+  and `custom.train_dataset.media_path=<TRAIN_MEDIA_PATH>`.
 
 Ask for dataset examples that match the selected platform:
 
-- SLURM: shared cluster paths such as
-  `/lustre/fsw/portfolios/<team>/<your-dir>/data/<model>/train` (where
-  `<your-dir>` is your per-user directory on the cluster), or direct spec
-  paths under `/lustre/...`.
-- Lepton, Brev, Kubernetes: usually `s3://bucket/path/train` and
+- SLURM: explicit shared cluster paths supplied by the user and verified from
+  the allocated compute node; the skill has no site-specific storage default.
+- Brev, Kubernetes: usually `s3://bucket/path/train` and
   `s3://bucket/path/eval` unless the platform profile mounts shared storage.
 - Local Docker: local paths visible to the Docker host, such as
   `/data/tao/<model>/train`, or direct spec paths visible inside the planned
   container mount.
+- Remote Docker: absolute paths visible on the remote Docker host named by
+  `DOCKER_HOST`, not paths on the local agent machine.
 
 Do not assume "dataset root" is the only acceptable input. When direct spec
 paths are supplied, validate the exact spec paths rather than appending default
@@ -231,66 +351,52 @@ filenames.
 ## Platform Preflight
 
 Run the selected platform's preflight checks before any launch artifact is
-created.
+created — prefer the packaged helper `scripts/check_tao_launch_preflight.py`
+(`--platform <p> --container-image <img> --path <label>=<path> ...`). It verifies
+credentials, client tools, platform/cluster/object-store access, dataset paths
+from the compute frame, GPU/runtime health, and image-architecture fit; treat any
+failure as blocking. Never use `--skip-platform-access` for a real launch.
 
-Prefer the packaged preflight helper when the needed inputs are available:
+See `references/platform-preflight.md` for the full per-platform detail (SLURM
+SSH/key setup + resource defaults, docker/remote-docker GPU + bind-mount checks,
+Brev/Kubernetes API + object-store checks, annotation content-field checks, and
+data staging).
 
-```bash
-${TAO_SKILL_BANK_PATH:-~/tao-skills-external}/scripts/check_tao_launch_preflight.py \
-  --skill-bank ${TAO_SKILL_BANK_PATH:-~/tao-skills-external} \
-  --platform <platform> \
-  --path train_annotation=<path> \
-  --path train_media=<path>
-```
+## Runtime And Configuration Review
 
-Pass exact direct spec paths when the user supplied them. For root-mode inputs,
-expand model-required files first, then pass those concrete annotation/media
-paths to the helper.
+Before any side-effecting launch, show a concise review:
 
-When a model skill lists annotation-level required fields, pass them with
-`--json-required-field <path-label>=<field>[,<field>...]` so schema/data
-content issues fail during preflight rather than inside the first training
-container. For example, Cosmos-RL train/AutoML requires
-`--json-required-field train_annotation=video_fps` and
-`--json-required-field val_annotation=video_fps`.
+- selected platform and exact container image
+- GPU ids/count and nodes, including any GPUs avoided because they are already
+  occupied
+- dataset roots or direct spec paths, with sample counts when available
+- important model/workflow overrides that differ from template defaults
+- estimated runtime and the assumptions behind it
+- monitoring interval and whether chat-side monitoring will stay attached
+- implementation backend and selection rationale when the model exposes more
+  than one backend
 
-Do not use `--skip-platform-access` for a real launch. That flag is only for
-dry environment checks or for cases where the user has already provided explicit
-manual proof of platform and storage access. If the helper cannot verify remote
-API, CLI, cluster, or object-store access, treat preflight as failed and do not
-generate launch artifacts.
+For AutoML, also show the algorithm, metric/direction, recommendation budget,
+search parameters, ranges, and generated/default recommendation details as
+described in `skills/applications/tao-run-automl/SKILL.md`. Ask for confirmation after
+this review. If the user supplied a time limit, flag any plan that exceeds it
+and offer concrete reductions before launch.
 
-For SLURM:
+Never end a successful launch review with only “nothing was launched.” End
+with one direct action prompt, for example: `Ready to materialize the sealed
+plan and submit the job. Reply "launch", "go ahead", or "yes" to proceed.`
+The next unambiguous affirmative chat message authorizes materialization,
+job-record creation, submission, and the previously reviewed monitoring mode;
+execute immediately without another intake or confirmation round.
 
-1. Require `SLURM_USER`, `SLURM_HOSTNAME`, `SLURM_PARTITION`, and one of
-   `SSH_KEY_PATH` or `SSH_AUTH_SOCK`.
-   Use the selected platform helper's `Resource defaults` for runtime values.
-   For the packaged SLURM defaults, generate launchers with
-   `SLURM_TIME_HOURS=4` and `SLURM_TIMEOUT_HOURS=3.8`; never invent a
-   12-hour default for the 4-hour partition list.
-   Launching the orchestrator with `nohup` or in the background is allowed for
-   durability, but it does not satisfy chat monitoring by itself. After launch,
-   keep a foreground chat-side polling loop attached until terminal state or
-   explicit detach.
-2. Split comma-separated `SLURM_HOSTNAME`, resolve hosts where possible, and
-   require passwordless `ssh -o BatchMode=yes` to at least one host.
-3. If SSH fails, do not offer several equivalent choices. Ask for
-   `SSH_KEY_PATH=/path/to/private_key` and show the passwordless setup steps:
-   create a key if needed with
-   `ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519`; install it with
-   `ssh-copy-id -i ~/.ssh/id_ed25519.pub <SLURM_USER>@<login-host>`; trust the
-   host with `ssh-keyscan -H <login-host> >> ~/.ssh/known_hosts`; set
-   `chmod 600 ~/.ssh/id_ed25519`; verify with
-   `ssh -o BatchMode=yes -i ~/.ssh/id_ed25519 <SLURM_USER>@<login-host> 'hostname'`;
-   then rerun with `SSH_KEY_PATH=~/.ssh/id_ed25519`.
-4. After SSH passes, validate dataset annotation/media paths on the remote login
-   host with `test -e` or an equivalent read-only command.
-5. Only then create runner scripts, specs, workspaces, or submit jobs.
+## Structured Training Metrics
 
-For local Docker, validate Docker/GPU access and local dataset paths before
-writing launch artifacts. For Lepton, Brev, and Kubernetes, validate API or
-cluster access plus object-storage credentials and `aws s3 ls` readability for
-`s3://` inputs before writing launch artifacts. For mounted shared-storage or
-PVC paths on those remote platforms, require manual proof that the path is
-mounted into the job environment; the helper fails closed rather than accepting
-unverified remote mount paths.
+When the model contract declares a structured status path or metric extractor,
+poll it alongside the native backend. Scheduler/container completion is not a
+successful training result by itself: require the model's terminal structured
+success record, collect concrete checkpoint events, and return final train
+loss plus every epoch validation-complete loss. Do not promote validation
+heartbeat/batch metrics or a train-loss line to epoch validation loss. If the
+process fails before its native logger exists, invoke the packaged status
+finalizer or report the real process exit failure; use raw log parsing only as
+a fallback.

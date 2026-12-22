@@ -18,6 +18,24 @@ Full Phase 6 walkthrough — TAO Toolkit container inventory, container-based ta
 
 ## Phase 6 — Container Testing & End-to-End Validation
 
+Use this reference only when the parent `SKILL.md` points here for the current task. If this file conflicts with current `SKILL.md`, `skill_info.yaml`, schemas, or platform/model skills, the current authoritative source wins.
+
+## Contents
+
+- Phase 6 — Container Testing & End-to-End Validation
+  - Local TAO Toolkit Image Tags
+  - Step 16 — Verify the Local Image Tags are Ready
+  - Step 17 — Test tao-core
+  - Step 18 — Test tao-pytorch
+  - Step 19 — Test tao-deploy
+  - Step 20 — Run Static Tests (Linting)
+  - Step 21 — Build Wheels
+  - Step 22 — End-to-End Pipeline Validation
+  - Step 23 — Cross-Check: Compare Native vs TRT Results
+  - Step 24 — Interactive Container for Debugging
+  - Step 25 — Build Release Docker Images (Optional)
+
+
 > **Mandatory — proceed immediately after Phase 5.** Do not wait for user instruction to start this phase. All TAO models ship as Docker images — code that only works outside a container is incomplete. Mount the source into the prepared TAO Toolkit containers, install it, run the tests, and validate the end-to-end pipeline now.
 
 **How TAO testing works:**
@@ -38,7 +56,7 @@ Phase 0 prepared these local image tags from the TAO Toolkit container reference
 
 | Repo | Local tag (prepared in Phase 0) | Underlying TAO Toolkit image (user-supplied) | Packages removed during prep |
 |------|---------------------------------|----------------------------------------------|------------------------------|
-| **tao-core** | `tao-pytorch-base:latest` (or `nvcr.io/nvidia/pytorch:24.03-py3`) | n/a — uses public NGC PyTorch image directly, or piggybacks on the prepared tao-pytorch image | n/a |
+| **tao-core** | `tao-pytorch-base:latest` (or `nvcr.io/nvidia/pytorch:24.03-py3`) | n/a — uses public NGC PyTorch image directly, or piggybacks on the prepared tao-pytorch image | n/a | <!-- unpinned: example public NGC base image -->
 | **tao-pytorch** | `tao-pytorch-base:latest` | tao-pytorch image (e.g. `nvcr.io/<org>/tao-toolkit:<version>-pyt`) | `nvidia_tao_pytorch`, `nvidia_tao_core` |
 | **tao-deploy** | `tao-deploy-base:latest` | tao-deploy image (e.g. `nvcr.io/<org>/tao-toolkit:<version>-deploy`) | `nvidia_tao_deploy`, `nvidia_tao_core` |
 | **tao-dataservices** | `tao-dataservices-base:latest` (optional) | tao-dataservices image (e.g. `nvcr.io/<org>/tao-toolkit:<version>-data-services`) | `nvidia_tao_ds`, `nvidia_tao_pytorch`, `nvidia_tao_core` |
@@ -93,7 +111,7 @@ docker run --rm --gpus all \
     pytest tests/cv_unit_test/<model_name>/ -v --color=yes -m 'cv_unit'"
 ```
 
-For the full functional suite (used before merging, much slower — equivalent to what NVIDIA's internal `ci/run_functional_tests.py` wrapper would invoke under the hood):
+For the full functional suite (used before merging, much slower):
 ```bash
 docker run --rm --gpus all \
   --shm-size=16G \
@@ -329,4 +347,3 @@ These release images bake the wheels into the container. They're what end-users 
 4. Once the specific test passes, re-run the full suite to check for regressions
 
 ---
-

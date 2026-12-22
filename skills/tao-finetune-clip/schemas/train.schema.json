@@ -1,5 +1,8 @@
 {
-  "automl_default_parameters": [],
+  "automl_default_parameters": [
+    "train.optim.text_lr",
+    "train.optim.vision_lr"
+  ],
   "automl_disabled_parameters": [
     "train.cudnn",
     "dataset.train.datasets",
@@ -67,10 +70,46 @@
       "canonicalize_text": false,
       "freeze_text_encoder": false,
       "freeze_vision_encoder": false,
-      "image_size": 256,
-      "type": "siglip2-so400m-patch16-256"
+      "image_size": 224,
+      "type": "ViT-L-14-SigLIP-CLIPA-224"
     },
     "model_name": "clip",
+    "peft": {
+      "enabled": false,
+      "method": "lora",
+      "text": {
+        "alpha": 16,
+        "dropout": 0.05,
+        "enabled": false,
+        "num_last_blocks": 3,
+        "rank": 8,
+        "target_modules": [
+          "q_proj",
+          "k_proj",
+          "v_proj",
+          "out_proj"
+        ]
+      },
+      "vision": {
+        "alpha": 16,
+        "dropout": 0.05,
+        "enabled": false,
+        "num_last_blocks": 3,
+        "rank": 8,
+        "target_modules": [
+          "q_proj",
+          "k_proj",
+          "v_proj",
+          "out_proj"
+        ]
+      }
+    },
+    "regularization": {
+      "cosine_weight": 0.05,
+      "embedding_mse_weight": 0.05,
+      "enabled": false,
+      "similarity_weight": 0.1
+    },
     "results_dir": "",
     "train": {
       "checkpoint_interval": 1,
@@ -392,8 +431,8 @@
         "canonicalize_text": false,
         "freeze_text_encoder": false,
         "freeze_vision_encoder": false,
-        "image_size": 256,
-        "type": "siglip2-so400m-patch16-256"
+        "image_size": 224,
+        "type": "ViT-L-14-SigLIP-CLIPA-224"
       },
       "description": "Model config.",
       "properties": {
@@ -421,7 +460,7 @@
           "type": "bool"
         },
         "image_size": {
-          "default": 256,
+          "default": 224,
           "description": "Input image resolution for training transforms. Common values: 224 (RADIO/OpenCLIP), 384 (SigLIP2-g), 256 (SigLIP2-so400m). Must be a multiple of the model's patch size (typically 14 or 16).",
           "title": "Image Size",
           "type": "int"
@@ -437,8 +476,8 @@
           "type": "float"
         },
         "type": {
-          "default": "siglip2-so400m-patch16-256",
-          "description": "CLIP model type. C-RADIO: c-radio_v3-h, c-radio_v3-l, c-radio_v3-b, c-radio_v3-g; SigLIP2: siglip2-so400m-patch16-naflex (NaFlex), siglip2-so400m-patch14-224, siglip2-so400m-patch14-384, siglip2-so400m-patch16-256, siglip2-so400m-patch16-384, siglip2-so400m-patch16-512; OpenCLIP: ViT-L-14-SigLIP-CLIPA-224, ViT-L-14-SigLIP-CLIPA-336, ViT-H-14-SigLIP-CLIPA-224.",
+          "default": "ViT-L-14-SigLIP-CLIPA-224",
+          "description": "CLIP model type. C-RADIO: c-radio_v3-h, c-radio_v3-l, c-radio_v3-b, c-radio_v3-g; OpenCLIP/NV-CLIP: ViT-L-14-SigLIP-CLIPA-224, ViT-L-14-SigLIP-CLIPA-336, ViT-H-14-SigLIP-CLIPA-224, ViT-H-14-SigLIP-CLIPA-336, ViT-H-14-SigLIP-CLIPA-574.",
           "title": "Model Type",
           "type": "string"
         }
@@ -450,6 +489,212 @@
       "description": "Name of model for task invocation.",
       "title": "Model Name",
       "type": "string"
+    },
+    "peft": {
+      "default": {
+        "enabled": false,
+        "method": "lora",
+        "text": {
+          "alpha": 16,
+          "dropout": 0.05,
+          "enabled": false,
+          "num_last_blocks": 3,
+          "rank": 8,
+          "target_modules": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "out_proj"
+          ]
+        },
+        "vision": {
+          "alpha": 16,
+          "dropout": 0.05,
+          "enabled": false,
+          "num_last_blocks": 3,
+          "rank": 8,
+          "target_modules": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "out_proj"
+          ]
+        }
+      },
+      "description": "Parameter-efficient CLIP fine-tuning.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Enable PEFT; otherwise use standard full fine-tuning.",
+          "type": "bool"
+        },
+        "method": {
+          "default": "lora",
+          "description": "PEFT method.",
+          "enum": [
+            "lora"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "default": {
+            "alpha": 16,
+            "dropout": 0.05,
+            "enabled": false,
+            "num_last_blocks": 3,
+            "rank": 8,
+            "target_modules": [
+              "q_proj",
+              "k_proj",
+              "v_proj",
+              "out_proj"
+            ]
+          },
+          "description": "LoRA adaptation of the text encoder tower.",
+          "properties": {
+            "alpha": {
+              "default": 16,
+              "description": "LoRA scaling numerator; effective scale is alpha/rank.",
+              "minimum": 1,
+              "type": "int"
+            },
+            "dropout": {
+              "default": 0.05,
+              "description": "Finite dropout applied to LoRA input; 0 <= dropout < 1. A value of 1 disables the adapter contribution.",
+              "exclusiveMaximum": 1.0,
+              "maximum": 0.9999999999999999,
+              "minimum": 0.0,
+              "type": "float"
+            },
+            "enabled": {
+              "default": false,
+              "description": "Enable LoRA in the text tower.",
+              "type": "bool"
+            },
+            "num_last_blocks": {
+              "default": 3,
+              "description": "Final transformer blocks to adapt; 0 adapts all blocks.",
+              "minimum": 0,
+              "type": "int"
+            },
+            "rank": {
+              "default": 8,
+              "description": "LoRA rank.",
+              "minimum": 1,
+              "type": "int"
+            },
+            "target_modules": {
+              "automl_enabled": false,
+              "default": [
+                "q_proj",
+                "k_proj",
+                "v_proj",
+                "out_proj"
+              ],
+              "description": "SigLIP2: q_proj, k_proj, v_proj, out_proj; RADIO/OpenCLIP: qkv, proj.",
+              "type": "list"
+            }
+          },
+          "type": "collection"
+        },
+        "vision": {
+          "default": {
+            "alpha": 16,
+            "dropout": 0.05,
+            "enabled": false,
+            "num_last_blocks": 3,
+            "rank": 8,
+            "target_modules": [
+              "q_proj",
+              "k_proj",
+              "v_proj",
+              "out_proj"
+            ]
+          },
+          "description": "LoRA adaptation of the vision encoder tower.",
+          "properties": {
+            "alpha": {
+              "default": 16,
+              "description": "LoRA scaling numerator; effective scale is alpha/rank.",
+              "minimum": 1,
+              "type": "int"
+            },
+            "dropout": {
+              "default": 0.05,
+              "description": "Finite dropout applied to LoRA input; 0 <= dropout < 1. A value of 1 disables the adapter contribution.",
+              "exclusiveMaximum": 1.0,
+              "maximum": 0.9999999999999999,
+              "minimum": 0.0,
+              "type": "float"
+            },
+            "enabled": {
+              "default": false,
+              "description": "Enable LoRA in the vision tower.",
+              "type": "bool"
+            },
+            "num_last_blocks": {
+              "default": 3,
+              "description": "Final transformer blocks to adapt; 0 adapts all blocks.",
+              "minimum": 0,
+              "type": "int"
+            },
+            "rank": {
+              "default": 8,
+              "description": "LoRA rank.",
+              "minimum": 1,
+              "type": "int"
+            },
+            "target_modules": {
+              "automl_enabled": false,
+              "default": [
+                "q_proj",
+                "k_proj",
+                "v_proj",
+                "out_proj"
+              ],
+              "description": "SigLIP2: q_proj, k_proj, v_proj, out_proj; RADIO/OpenCLIP: qkv, proj.",
+              "type": "list"
+            }
+          },
+          "type": "collection"
+        }
+      },
+      "type": "collection"
+    },
+    "regularization": {
+      "default": {
+        "cosine_weight": 0.05,
+        "embedding_mse_weight": 0.05,
+        "enabled": false,
+        "similarity_weight": 0.1
+      },
+      "description": "Frozen-teacher geometry preservation; requires a second full model copy.",
+      "properties": {
+        "cosine_weight": {
+          "default": 0.05,
+          "description": "Student-teacher cosine preservation weight.",
+          "minimum": 0.0,
+          "type": "float"
+        },
+        "embedding_mse_weight": {
+          "default": 0.05,
+          "description": "Student-teacher embedding MSE weight.",
+          "minimum": 0.0,
+          "type": "float"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Enable teacher-based preservation losses.",
+          "type": "bool"
+        },
+        "similarity_weight": {
+          "default": 0.1,
+          "description": "Image-text similarity matrix MSE weight.",
+          "minimum": 0.0,
+          "type": "float"
+        }
+      },
+      "type": "collection"
     },
     "results_dir": {
       "default": "",
@@ -670,6 +915,7 @@
               "type": "categorical"
             },
             "text_lr": {
+              "automl_enabled": true,
               "default": 0.0001,
               "description": "Learning rate for the text encoder.",
               "maximum": Infinity,
@@ -678,6 +924,7 @@
               "type": "float"
             },
             "vision_lr": {
+              "automl_enabled": true,
               "default": 0.0001,
               "description": "Learning rate for the vision encoder.",
               "maximum": Infinity,

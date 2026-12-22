@@ -6,6 +6,13 @@ Supported actions: `gen_trt_engine`, `evaluate`, `inference`.
 
 ## Quick Start
 
+Set the deploy container once at the top of the session — every command below
+uses it:
+
+```bash
+TAO_DEPLOY_IMAGE=nvcr.io/nvidia/tao/tao-toolkit:7.3.0-deploy  # versions-key: images.tao_toolkit.deploy
+```
+
 ### Generate TensorRT Engine
 
 ```bash
@@ -13,7 +20,7 @@ docker run --gpus all --rm --shm-size=16g \
   -v /path/to/specs:/specs \
   -v /path/to/export:/models \
   -v /path/to/results:/results \
-  nvcr.io/nvidia/tao/tao-toolkit:6.26.3-deploy \
+  "$TAO_DEPLOY_IMAGE" \
   centerpose gen_trt_engine -e /specs/centerpose_deploy_gen_trt_engine.yaml
 ```
 
@@ -24,7 +31,7 @@ docker run --gpus all --rm --shm-size=16g \
   -v /path/to/specs:/specs \
   -v /path/to/eval:/data \
   -v /path/to/results:/results \
-  nvcr.io/nvidia/tao/tao-toolkit:6.26.3-deploy \
+  "$TAO_DEPLOY_IMAGE" \
   centerpose evaluate -e /specs/centerpose_deploy_evaluate.yaml
 ```
 
@@ -35,7 +42,7 @@ docker run --gpus all --rm --shm-size=16g \
   -v /path/to/specs:/specs \
   -v /path/to/inference:/data \
   -v /path/to/results:/results \
-  nvcr.io/nvidia/tao/tao-toolkit:6.26.3-deploy \
+  "$TAO_DEPLOY_IMAGE" \
   centerpose inference -e /specs/centerpose_deploy_inference.yaml
 ```
 
@@ -53,6 +60,13 @@ Deploy action metadata is in `tao-deploy-centerpose.skill_info.yaml`. Deploy spe
 4. Run TensorRT `evaluate` or `inference` from the engine artifact produced by `gen_trt_engine`.
 
 Direct TAO Launcher spelling is `tao deploy centerpose gen_trt_engine`, `tao deploy centerpose evaluate`, `tao deploy centerpose inference`.
+
+Treat engine generation as only the first deploy action. Use the deploy image
+from the skill's pinned deploy image or the selected platform. A successful
+`gen_trt_engine` run does not prove deploy `evaluate` or `inference` works;
+inspect those action exit codes and logs separately, especially for CenterPose
+postprocessor errors such as `TypeError: only 0-dimensional arrays can be
+converted to Python scalars`.
 
 ## Required Inputs
 
@@ -114,3 +128,7 @@ Model-specific notes:
 **INT8 calibration missing:** INT8 builds need an extracted calibration image directory, a writable cache path, and enough images for `cal_batch_size * cal_batches`.
 
 **Mounted paths do not exist:** TAO Deploy checks local paths inside the container. Make sure every path in the spec has a matching Docker mount or job artifact mapping.
+
+**Calibration image dir type:** `gen_trt_engine.tensorrt.calibration.cal_image_dir`
+must be a list of directories, even for FP32 builds where calibration is not
+semantically used.

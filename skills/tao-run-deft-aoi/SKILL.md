@@ -2,18 +2,18 @@
 name: tao-run-deft-aoi
 description: >
   Run the full DEFT AOI improvement loop for NVIDIA TAO VisualChangeNet / ChangeNet PCB inspection models:
-  baseline evaluate, RCA, ingestion of customer-supplied pre-generated AnomalyGen images, k-NN mining,
-  retraining, and deployment gating until FAR / recall KPI targets are met. EA variant — does not run
-  AnomalyGen inline; the customer pre-generates synthetic NG/OK pairs out-of-band and the loop ingests them.
-  Use for prompts like "run the DEFT loop", "fine-tune until FAR below 0.1% at recall=100%", or "improve my AOI
-  ChangeNet model with RCA and pre-generated synthetic defects"; do not use for standalone TAO training,
-  one-off inference, generic anomaly generation, or RCA-only analysis.
+  baseline evaluate, RCA, Cosmos AnomalyGen / AMP synthetic defects, k-NN mining, retraining, and deployment
+  gating against a customer-defined primary metric and optional constraints. Use only when the request identifies
+  an AOI / automated-optical-inspection, PCB-defect, VisualChangeNet, or ChangeNet workflow. Supports air-gapped/offline
+  runs with pre-staged assets. Never infer AOI from generic iterative-improvement language. Do not use for CLIP / SigLIP
+  image retrieval, attribute-labelled image data, standalone TAO training, one-off inference, generic anomaly generation,
+  or RCA-only analysis.
 license: Apache-2.0 AND CC-BY-4.0
 compatibility: Requires docker + nvidia-container-toolkit. Workflows declare additional requirements.
 metadata:
   author: NVIDIA Corporation
   version: "0.1.0"
-allowed-tools: Read Bash Write Task
+allowed-tools: Read Task Bash Write
 tags:
 - application
 - workflow
@@ -24,56 +24,146 @@ tags:
 
 # Skill: tao-run-deft-aoi
 
+> **Standalone install?** If this session was not initialized by the TAO skill bank plugin, run the `tao-setup` skill first (host preflight, credentials, cross-skill discovery).
+
+## Execution Contract
+
+Treat this as a disk-backed state machine, not as a prose recipe.
+
+1. Preserve every explicit user value. `epoch 1` means `num_epochs=1` and
+   `iteration 1` means `max_iterations=1`; a heuristic or spec default applies
+   only when the user did not supply that parameter. Show the source of every
+   run parameter (`user`, `spec`, or `default`) in the Pre-Flight Summary.
+   Preserve the customer's metric name, operator, target, unit, evaluator, and
+   constraints. The approved `metric_contract` is the source of truth for
+   evaluation, checkpoint selection, completion, and reporting.
+2. After the user approves the Summary, set
+   `PYTHON=$(bash scripts/deft_python.sh)`, then initialize `deft_state.json`
+   once with `"$PYTHON" scripts/init_deft_state.py`, passing Preflight's exact GPU model/memory,
+   resolved `--network-mode`, activation source, and selected absolute Python.
+   The resulting `execution_policy` is immutable run state. Never hand-author
+   or reinitialize it on resume.
+3. On startup, after context compaction, before every stage, and before any
+   completion claim, run `"$PYTHON" scripts/deft_context.py --state ... --stage ...`.
+   Use its durable `next_stage` plus the state file's
+   `status`, `current_iteration`, `iterations.*.status`, `stage_completed`,
+   and latest `events` entry to resume. Do not infer progress from assistant
+   prose or from an artifact that is not recorded in state.
+4. Invoke the mapped underlying skill after reading the DEFT overlay. Do not
+   replace a missing/unread stage reference or a failed skill call with guessed
+   shell commands, inline Python, a different output tree, or data fabricated
+   from the KPI set.
+5. After initialization, run install/fetch/login/container commands through
+   `"$PYTHON" scripts/deft_exec.py --state ... -- <command>`. Air-gap mode rejects egress
+   and installs, injects offline flags, and enforces no-pull. Selected
+   platforms must enforce the equivalent policy.
+6. Commit every stage with `"$PYTHON" scripts/commit_stage.py`; it verifies the stage's
+   required inputs and atomically updates both the resume snapshot and ordered
+   `events` array inside `deft_state.json`. Never edit the state file with
+   inline Python, jq, heredocs, or an editor. Fix rejected evidence; never
+   fabricate state. For evaluate, pass the metric result,
+   checkpoint, inference CSV, and threshold directly to `commit_stage.py`.
+   Pass positive measured `--duration-sec` from backend elapsed time or a host
+   timer for executed stages. A documented `--skip` may record `0`; negative
+   durations are always rejected.
+7. Claim the loop complete only after `"$PYTHON" scripts/finalize_run.py` creates the
+   handoff artifacts, successfully commits `loop_stop`, and a
+   fresh read of `deft_state.json` shows `status == "complete"`,
+   `iterations.baseline.status == "complete"`, and the final iteration's
+   `status == "complete"`. A checkpoint, inference CSV, report, or assistant
+   message is not completion evidence by itself.
+
+## Context Discipline
+
+- Load references just in time. Re-read state, then read only the current
+  stage's named section and act.
+  Never preload/cat every reference or underlying skill, recursively list the
+  skill tree, or re-read a reference already present in the current context.
+- Redirect verbose train, inference, Docker, and SDG output to files. Inspect
+  at most the final 40 lines or a one-line status/artifact check; never print a
+  full spec, state file, loop log, or generated script into the conversation.
+- A Skill-tool call loads stage instructions; it does not start a background
+  orchestrator. Continue the documented stage in the parent immediately after
+  it returns. Never sleep or poll waiting for a Skill-tool process. For actual
+  background Docker work, save the PID and poll at intervals no longer than 30s.
+- At the start of Pre-Flight, resolve network mode before dependencies. Read
+  exactly one branch: `references/air-gap.md` for air-gap mode or
+  `references/network-bootstrap.md` for network-enabled mode. Never load the
+  network bootstrap in an air-gapped run.
+
 ## When to Use This Skill
 
-Use this skill when the user wants an agent to run the full DEFT AOI improvement loop for an NVIDIA TAO VisualChangeNet / ChangeNet PCB inspection model: baseline evaluation, RCA, ingestion of pre-generated synthetic defects, data mining, retraining, and deployment gating until a KPI target is met. AnomalyGen is **not** run inline in this EA variant — the customer pre-generates NG/OK pairs out-of-band and places them under `<workspace>/augmentation/anomalygen/`.
+Use this skill when the user wants an agent to run the full DEFT AOI improvement loop for an NVIDIA TAO VisualChangeNet / ChangeNet PCB inspection model: baseline evaluation, RCA, synthetic defect generation, data mining, retraining, and deployment gating until a KPI target is met.
 
 - "Run the DEFT loop"
-- "Fine-tune until FAR < 0.1% at recall=100%"
+- "Fine-tune until the configured quality metric meets its target"
+- "Optimize a customer-defined metric while preserving its constraints"
 - "Improve my AOI ChangeNet model using RCA and synthetic defects"
-- "Iterate training until false accept rate meets the target"
+- "Iterate training until the deployment KPI meets the target"
 
 Do not use this skill for a single standalone TAO training run, one-off inference, generic anomaly generation, or RCA-only analysis. Use the relevant agent directly when the user asks for only that step.
 
 ## Base Model
 
-The loop operates on **NVIDIA TAO Visual ChangeNet** classify with the **NVIDIA C-RADIOv2-B** backbone, fine-tuned end-to-end. The architecture is defined in `specs/baseline_spec.yaml` — that file is the source of truth. All pretrained weights come from HuggingFace (`HF_TOKEN` required); `NGC_API_KEY_*` only gate container pulls. ChangeNet backbone resolution + the staged-file/HF-URL fallback for `model.backbone.pretrained_backbone_path` are owned by `references/visual-changenet.md`. SigLIP for k-NN mining is owned by `references/tao-mine-aoi-images.md`. **No AnomalyGen-side checkpoints are required in this EA variant** — pre-generated synthetic pairs are ingested directly from `<workspace>/augmentation/anomalygen/{reconstructed_image,original_image}/`; see Pipeline step 3 in `references/pipeline.md`.
+The loop uses **NVIDIA TAO Visual ChangeNet** classify with either end-to-end
+C-RADIOv2-B or a frozen DINOv3 backbone. `specs/baseline_spec.yaml` defines the
+architecture. Backbone variants, staging, `HF_TOKEN`, and mount rules are owned
+by `references/visual-changenet.md`; the spec always points to a local mounted
+file. `NGC_KEY` gates container pulls. SigLIP mining is owned by
+`references/tao-mine-aoi-images.md`; AnomalyGen assets and network/air-gap rules
+are owned by `references/tao-generate-anomalies.md` and
+`references/air-gap.md`. The container owns its base-asset list; this workflow
+keeps bootstrap on Text2Image 2B by passing `--model_sizes 2B` explicitly.
 
 ## Train AutoML Policy
 
 DEFT AOI owns the iterative data-improvement loop, retraining cadence, and KPI
 checkpoint selection. For this workflow only, bypass model-level AutoML even
 when the underlying Visual ChangeNet model metadata has `automl_enabled: true`.
-Invoke every Visual ChangeNet train stage, including baseline and iteration
-retrain, with the run override `automl_policy: off` / plain training. This is a
-workflow-level override only; do not change model metadata, and do not apply this
-policy to other workflows.
+
+`automl_policy: off` is a **workflow argument** to the Visual ChangeNet skill
+invocation (the value the parent passes when calling `tao-skill-bank:tao-train-visual-changenet`
+via the Skill tool), **not** a TAO spec field. Two cases:
+
+- **Direct `docker run visual_changenet train -e <spec>`** (the path this workflow
+  actually uses inline): no action needed. The TAO entrypoint is plain training
+  by default; AutoML lives behind a different code path that the SDK orchestrates.
+  Effectively, every direct `docker run` is already `automl_policy: off`.
+- **SDK-orchestrated dispatch** (Brev/SLURM/k8s with the SDK building the
+  command): pass `automl_policy: off` to `VisualChangeNetSDK.train(...)` or the
+  equivalent runner argument. The SDK uses it to pick the plain-train command
+  instead of the AutoML wrapper.
+
+**Never add `automl_policy` or a `workflow` key to the spec YAML.** TAO's Hydra
+`ExperimentConfig` schema does not recognize these keys and the train job
+fails at config-merge time with
+`Error merging '<spec>.yaml' with schema: Key 'workflow' not in 'ExperimentConfig'`.
+This is a workflow-level override only; do not change model metadata, and do
+not apply this policy to other workflows.
 
 ## Launch Intake
 
 After the user confirms they want to run this workflow, ask which supported
-platform they intend to run on. Generate the platform choices with:
+platform they intend to run on. Discover the execution platforms from the
+installed platform skills (tao-run-on-docker / -slurm / -kubernetes / -brev,
+plus any external one); on a runtime that surfaces only the core router skills,
+read `skills/platform/tao-run-on-*/SKILL.md` frontmatter.
 
-```bash
-${TAO_SKILL_BANK_PATH:-~/tao-skills-external}/scripts/list_tao_platforms.py \
-  --skill-bank ${TAO_SKILL_BANK_PATH:-~/tao-skills-external} --format text
-```
+After platform selection, read the chosen platform skill's `## Credentials`
+section and `references/skill_info.yaml` (required_credentials /
+credential_groups).
 
-After platform selection, run:
-
-```bash
-${TAO_SKILL_BANK_PATH:-~/tao-skills-external}/scripts/list_tao_platforms.py \
-  --skill-bank ${TAO_SKILL_BANK_PATH:-~/tao-skills-external} \
-  --platform <platform> --format text
-```
-
-Ask only for credentials relevant to that platform, plus model-specific
-credentials required by the selected workflow.
+Never ask for or print credential values. Check only whether the variable is
+set (`[ -n "$VAR" ] && echo SET || echo UNSET`); if unset, name it so the user
+can export it or put it in a user-approved env file (`~/.tao/secrets.env`,
+`~/.config/tao/.env`, or one they point at), loaded with
+`set -a; source /path/to/.env; set +a`. The run never creates or writes that
+file.
 
 ## Agent Behavior
 
 > **There is exactly one user gate: pre-flight confirmation.** Print the Pre-Flight Summary
-> (see *Pre-Flight Summary* in `references/pre-flight.md`), then STOP and wait for the user to type "go", "yes",
+> (see `references/preflight.md` → Pre-Flight Summary), then STOP and wait for the user to type "go", "yes",
 > "looks good", or similar explicit approval. Do not launch any side-effecting step
 > (`docker run`, training, SDG, mutations under `${RESULTS_DIR}/`) before that approval —
 > reading specs, listing files, `docker image inspect`, and populating the summary table
@@ -86,115 +176,91 @@ credentials required by the selected workflow.
 > continue. Only stop if a step fails with an unrecoverable error or a hard-stop gate
 > fires. Print a one-line status update at each step milestone so the user can follow
 > progress.
+>
+> **Auto-mode required.** The post-gate loop fires constant side-effecting calls
+> (`docker run`, `${RESULTS_DIR}/` writes); without auto-accept / bypass-permissions mode it
+> stalls on the first prompt. Remind the user at the Pre-Flight Summary to enable auto-mode
+> (shift+tab) before approving.
+>
+> **Blocker recovery.** Before the user gate, select a complete installed host
+> interpreter through `deft_python.sh`. If none exists, follow only the
+> already-selected network-mode reference. Air-gap mode hard-stops without a
+> package-manager command; network-enabled bootstrap is isolated in
+> `references/network-bootstrap.md`.
+> Apply the network-mode branches in `references/air-gap.md`; record permitted
+> fetches and directory creation as
+> post-approval work, or validate staged assets in air-gap mode. After
+> approval, fix recoverable blockers yourself, then
+> resume the Pre-Flight step you were on (`<blocker> cleared → resuming step N`).
+> Halt only for what you cannot fix (missing workspace/specs/CSVs/credentials,
+> empty pool, leakage). A fix is not another user gate.
+>
+> **Non-zero command rule.** Never repeat an unchanged failed command and never
+> switch to an undocumented CLI/module path by trial and error. Read the final
+> error block (not only the container banner), map it to the loaded stage
+> reference/underlying skill, make one evidence-based correction, and rerun its
+> documented verification. If the reference does not cover the failure, commit
+> `status=error` and halt instead of improvising a reduced workflow.
+>
+> **Revised plan.** If any run parameter changes after the original summary was shown (user imposes a time limit, overrides epochs, changes max_iterations, etc.), always re-run Pre-Flight and show an updated summary before proceeding.
 
 ## Workflow
 
-Execute the loop in this order. Full detail lives in the reference files cited per step.
+Execute the loop in this order (full detail in `references/pipeline-and-state.md` → Pipeline + Stage Execution):
 
-1. **Pre-Flight.** Run every check in `references/pre-flight.md`. Resolve workspace, specs, CSVs, checkpoints, container images, stage the pre-gen pool once, and print the Pre-Flight Summary. Hard stop on any missing input.
-2. **Baseline.** If `deft_state.json` already has `iterations.baseline.stage_completed == "train"` and a `best_ckpt_path` pointing at an existing file (the upstream `tao-run-automl-deft-pipeline` pre-seeds these from its Phase 1 AutoML winner — see its Phase 1 → Phase 2 handoff), **skip the train sub-step** and resume at `inference -> evaluate` against the pre-seeded checkpoint. Otherwise run `train -> inference -> evaluate` by invoking the `tao-skill-bank:tao-train-visual-changenet` skill. Either way, then `rca` by invoking `tao-skill-bank:tao-analyze-gaps-visual-changenet`. Read `references/visual-changenet.md` and `references/tao-analyze-gaps-visual-changenet.md` first for DEFT-loop-specific args (mounts, output dirs, `deft_state.json` updates).
-3. **Iterate.** For each iteration up to `max_iterations`, execute Pipeline steps 1-7 in `references/pipeline.md`. Between every step, re-read `results/loop_log.jsonl` tail + `results/deft_state.json` from disk — disk is canonical.
-4. **Stop** when the KPI target is met, `max_iterations` is reached, or a hard-stop gate fires (silent-drop, AMP allocation mismatch, train/val leakage). Never auto-retry hard stops.
-5. **Render** `results/DEFT_Loop_Report.html` after each completed iteration (and once more at loop end) by spawning the `reporter` subagent (`agents/reporter.md`). Per-stage renders are not done — every stage already appends one line to `loop_log.jsonl`, which is enough for a tail-watching user; the HTML render carries an iteration's worth of state and one render per iteration keeps the per-loop token cost roughly linear in iteration count, not in stage count. Do not render inline.
+1. **Pre-Flight.** Run every check in `references/preflight.md`. Resolve workspace, specs, CSVs, checkpoints, container images. Hard stop only on missing input you can't resolve yourself (see `## Agent Behavior` → Blocker recovery).
+2. **Baseline.** If `deft_state.json` already has `iterations.baseline.stage_completed == "train"` and a `best_ckpt_path` pointing at an existing file (the upstream `automl-deft-pipeline` pre-seeds these from its Phase 1 AutoML winner — see its Phase 1 → Phase 2 handoff), **skip the train sub-step** and resume at `inference -> evaluate` against the pre-seeded checkpoint. Otherwise run `train -> inference -> evaluate` by invoking the `tao-skill-bank:tao-train-visual-changenet` skill. Evaluate with the approved contract and evaluator in `references/metric-contract.md`. Either way, then `rca` by invoking `tao-skill-bank:tao-analyze-gaps-visual-changenet`. Read `references/visual-changenet.md`, `references/metric-contract.md`, and `references/tao-analyze-gaps-visual-changenet.md` first for DEFT-loop-specific args.
+3. **Iterate.** For each iteration up to `max_iterations`, execute Pipeline steps 1-7. Between steps re-read `deft_state.json` and continue from its `stage_completed` value; do not print the full state.
+4. **Stop** when the KPI target is met or `max_iterations` is reached by running
+   `"$PYTHON" scripts/finalize_run.py` with the matching reason. Hard-stop failures are
+   committed as errors and are never relabeled as successful `loop_stop`.
+5. **Render automatically.** `scripts/init_deft_state.py` writes the initial
+   `results/DEFT_Loop_Report.html`; every successful `commit_stage.py` call
+   then refreshes it with the deterministic report hook implemented in
+   `scripts/render_report.py`. The `loop_stop` commit therefore produces the final
+   report even when the parent context is saturated. If a hook reports an
+   error, run `"$PYTHON" scripts/render_report.py --results-dir "${RESULTS_DIR}"`
+   directly after repairing the named presentation input; never hand-author
+   report HTML.
 
-All pipeline stages run inline in the parent context — the parent invokes the underlying `tao-skill-bank:*` skills directly via the Skill tool, layering DEFT-loop conventions on top via the matching `references/*.md` file. The **only** delegated work is HTML report rendering, handled by the `reporter` subagent in a fresh context so an end-of-loop render is never silently dropped when the parent's context is saturated.
+All pipeline stages run inline in the parent context. Prefer invoking the underlying `tao-skill-bank:*` skills directly via the Skill tool, layering DEFT-loop conventions on top via the matching `references/*.md` file. If the mapped Skill tool is unavailable but Docker, the skill source tree, and the stage reference modules are present, use the documented direct-container fallback in `references/scripts-and-agents.md`; before the first fallback stage, write `execution_path=direct-container` to the transcript, and for each fallback stage record the mapped underlying skill name plus the exact direct command used. Preserve the same `deft_state.json`, artifact, and script-backed report contracts. HTML rendering is not delegated.
 
-#### Defaults
+### Using Bundled Scripts
 
-Set only when the user does not supply them; never ask about a parameter with a default. Full list in `references/pre-flight.md`.
+For each tool call, set `PYTHON=$(bash <skill_root>/scripts/deft_python.sh)`;
+then use `"$PYTHON" <skill_root>/scripts/<name>.py`. Resolve every path
+argument to an absolute host path first. Use
+`deft_context.py` before each stage, `deft_exec.py` for external execution, and
+`commit_stage.py` for all state writes. See
+`references/scripts-and-agents.md` for script invocations, the automatic
+report hook, stage mapping, direct-container fallback, and path invariants.
 
-- `max_iterations`: 3 — `top_k_per_target`: 5 — `min_similarity`: 0.9 (cosine cutoff)
-- `training_epochs`: `num_epochs` from `specs/baseline_spec.yaml`, else 20
-- workspace root: user prompt, else `~/workspace`
+## Stage Reference Modules
 
-## Reference Map
+Each pipeline stage maps to one underlying skill in the bank; the matching `references/*.md` file layers DEFT-loop conventions (mounts, output dirs, and `commit_stage.py` arguments) on top of the skill's generic instructions. **Read only the current stage's relevant section, then invoke the skill via the Skill tool or the documented direct-container fallback; never preload all stage references.** If a reference file is missing, stop and ask the user to reinstall the plugin. The full stage→reference→skill→ownership table lives in `references/scripts-and-agents.md` → **Stage Reference Modules**. The stages: `train`/`evaluate` (`references/visual-changenet.md`), `anomalygen` (`references/tao-generate-anomalies.md`), `rca` (`references/tao-analyze-gaps-visual-changenet.md`), `routing` (`references/tao-route-visual-changenet-samples.md`), and `data_mining` (`references/tao-mine-aoi-images.md`).
 
-| Reference | Owns |
-|---|---|
-| `references/pre-flight.md` | Pre-Flight checks 1-11, full defaults list, Pre-Flight Summary template + the one user gate. Workspace/spec/CSV/checkpoint/image resolution, `.env` + `versions.yaml` credential resolution, GPU memory sanity (batch_size ≤ 16 on 48GB / ≤ 8 on 24GB), one-shot pre-gen staging, leakage check. |
-| `references/pipeline.md` | Pipeline steps 1-7 + Augmentation Pool. RCA → route (pre-gen single-bucket promote-all-gaps, `filter_by_label: false`, no AG fanout) → read cached manifest → k-NN mine (`top_k_per_target`, `min_similarity 0.9`, no SDG bypass) → assemble CSV → validate → fine-tune (`automl_policy: off`). Source-pool assembly, per-iter mining bounds, 14-column / 4-mandatory-column CSV schema, baseline skip-train logic. |
-| `references/stage-execution.md` | Available Scripts table, Stage Reference Modules (stage→skill map), path-rule invariant, SKILL/INLINE/AGENT stage types, post-stage check, report artifacts, `agents/reporter.md` spawn contract. |
-| `references/state-logging.md` | `deft_state.json` + `loop_log.jsonl` contracts, one entry per stage, `seq = last_seq + 1` from disk (disk canonical, never `echo`/inline `jq`), per-iteration + loop-end render cadence, loop-end sequence (`log_stage` → `align_token_usage` → render → `prepare_inference_spec`), stop conditions. |
-| `references/prepare-for-inference.md` | `best_model.json` + `best_model_inference_spec.yaml` contract and consumer workflow. |
-| `references/REPORT_RENDERING.md` | Template fill rules followed by `agents/reporter.md`. |
-| `references/SCRIPT_USAGE.md` | `run_script()` vs direct `python`, absolute-path resolution. |
+**Path rule (invariant).** Record absolute host artifact paths under
+`${RESULTS_DIR}`. For ChangeNet direct containers, mount
+`"$WORKSPACE:/data/workspace"` and `"$RESULTS_DIR:/results"`; specs use
+`/results/baseline/<stage>` or `/results/iterN/<stage>`. Other stages retain
+their reference module's required workspace mount. Never remap the run
+directory to `/results/iterN`.
 
-Read the relevant reference at the start of each stage, then act. If a reference file is missing, stop and ask the user to reinstall the plugin — do not substitute generic shell commands.
+## Data, Pre-Flight, Pipeline, and State references
 
-## Data Contract
+| Topic | Reference | Contents |
+|---|---|---|
+| Air-gap activation and offline execution | `references/air-gap.md` | Global mode triggers, precedence, prohibited network actions, staged-asset requirements, and Pre-Flight evidence |
+| Bring-your-own-data, data contract, output layout, augmentation pool | `references/data-layout.md` | No public AOI dataset; full `<workspace>` input tree, ChangeNet four-column required CSV schema, `${RESULTS_DIR}/` output tree, and the two-source mining-pool table |
+| Customer metric contract and evaluator adapter | `references/metric-contract.md` | Primary metric schema, comparison direction, evaluator JSON, constraints, evaluate commit, and compatibility behavior |
+| Pre-Flight checks, defaults, Pre-Flight Summary template, runtime estimate | `references/preflight.md` | The 10 ordered Pre-Flight checks, required input `max_iterations`, all defaults, the full Pre-Flight Summary table + populate commands, and the per-iteration runtime estimate |
+| Pipeline steps, state, stage execution, reports, runtime behavior | `references/pipeline-and-state.md` | Baseline pre-seed/skip-train logic, the 7 iteration Pipeline steps, the `deft_state.json` snapshot + event schema, post-stage check, per-iteration HTML render, and the loop-end sequence |
+| Bundled scripts, report hook, stage modules, AutoML pitfall | `references/scripts-and-agents.md` | Available Scripts table, deterministic report renderer and post-commit hook, Stage Reference Modules table, path-rule invariant, AutoML-policy spec trap |
 
-Inputs (all paths under `<workspace>` unless absolute):
+**Required input — `max_iterations`.** No default; ask the user if not supplied and do not proceed past Pre-Flight without it. If the user gives a time limit instead, convert it to an estimated `max_iterations` using the per-iteration runtime figure in `references/preflight.md` and surface the estimate for confirmation. All other run parameters have defaults — never ask about a parameter with a default. The full defaults list and the Pre-Flight Summary the user approves at the single gate are in `references/preflight.md`.
 
-```text
-<workspace>/
-├── .env                                     # NGC_API_KEY (nvcr.io/* image pulls), HF_TOKEN (HuggingFace pre-flight pulls). No AnomalyGen credentials required — this EA variant ingests pre-generated pairs.
-├── specs/baseline_spec.yaml                 # ChangeNet train/eval spec
-├── train/base/
-│   ├── training_set.csv                     # seed training rows; ChangeNet 14-column siamese schema
-│   └── validation_set.csv                   # held-out rows; checked for leakage against every train CSV
-├── kpi/
-│   ├── images/                              # KPI test images (real data only — no generated images here)
-│   └── testing_set.csv                      # labels live in the CSV
-├── augmentation/
-│   ├── mining_pool/
-│   │   ├── mining_pool.csv                  # append-only production-line samples; paths relative to this dir
-│   │   └── images/                          # source images referenced by mining_pool.csv (e.g. *_SolderLight.jpg)
-│   └── anomalygen/                          # customer-supplied pre-generated synthetic pairs (this EA variant does not run AnomalyGen)
-│       ├── reconstructed_image/             # NG images (will become ChangeNet input_path); flat dir of *.jpg or *.png
-│       ├── original_image/                  # OK partner images, same stems as reconstructed_image/ (will become ChangeNet golden_path)
-│       └── defect_spec.jsonl                # OPTIONAL — one entry per defect_type if defect-type accounting is wanted in deft_state.json
-│                                            # Stems in reconstructed_image/ and original_image/ must match 1-to-1; extensions may differ.
-└── results/run_<YYYYMMDD_HHMMSS>/           # created/resumed by this workflow (= ${RESULTS_DIR})
-```
+## Gating
 
-**ChangeNet CSV schema (VCN).** Mandatory columns: `input_path`, `golden_path`, `label`, `object_name` (siamese change-detector — a row without `golden_path` is unusable). Preserve `boardname`, scores, and provenance fields when present. TAO builds the full image path as `{images_dir}/{input_path}/{object_name}_{light}{image_ext}` — `input_path` is a directory, not a file.
+Run the full Pre-Flight (`references/preflight.md`), print the Pre-Flight Summary, then STOP at the one user gate. After approval, run the baseline (with the pre-seed/skip-train logic) and the 7-step iteration Pipeline, all detailed in `references/pipeline-and-state.md`.
 
-## Output Layout
-
-Relative to `<workspace>`:
-
-```text
-results/run_<YYYYMMDD_HHMMSS>/               # = ${RESULTS_DIR}
-├── deft_state.json                          # current resume snapshot (schema: references/deft_state.json)
-├── loop_log.jsonl                           # append-only stage log; single source of truth
-├── DEFT_Loop_Report.html                    # re-rendered after every stage by agents/reporter.md
-├── best_model.json                          # inference handoff metadata (see references/prepare-for-inference.md)
-├── best_model_inference_spec.yaml           # ready-to-run TAO inference spec built from training config
-├── iter${ITER}_summary.md                   # ≤300-word per-iteration summary
-├── synth_pool/                              # built ONCE at Pre-Flight step 10 via scripts/prestage_pregen.py
-│   ├── manifest.json                        # paths + counts for the loop to reference
-│   ├── images/synth_{ng,ok}/                # ChangeNet-staged pre-gen pairs (single copy, shared across iters)
-│   ├── sdg_rows.csv                         # 14-col + provenance + filepath; the SDG half of source_pool
-│   ├── source_pool.{csv,parquet}            # real (mining_pool) + sdg unified pool with provenance
-│   ├── source_embeddings.parquet            # written only when --embed-with-siglip was passed to prestage_pregen.py
-│   └── source_embed.log                     # data-services log for the source embedding (if run)
-├── baseline/
-│   ├── train/                               # TAO train output: model_epoch_<EEE>_step_<SSS>.pth × N, status.json, experiment.yaml, train.log
-│   ├── inference/{best_val,latest}/         # per-checkpoint inference.csv + KPI plots from scripts/analyze_kpi.py
-│   └── rca_results/<TS>/                    # kpi_gaps.parquet, threshold.txt, weak_samples_breakdown.txt
-└── iter${ITER}/
-    ├── routing_results/<TS>/                # mining_gaps.parquet, anomalygen_gaps.parquet, routing_summary.txt
-    ├── anomalygen/                          # per-iter bookkeeping (just records the synth_pool/manifest.json path)
-    │   └── ingest_summary.json              # per-iter audit: which synth_pool manifest was reused, counts at iter start
-    ├── mining_filter/
-    │   ├── mining_pool.csv                  # top-K-per-target k-NN survivors from synth_pool/source_pool (synth + real subject to same filter)
-    │   ├── knn_summary.csv                  # candidate_count, kept_count, rejected_count, similarity_threshold=0.9
-    │   ├── target_embeddings.parquet        # embeddings of weak-target images (per-iter — targets change each iter)
-    │   └── mining_summary.txt               # per-label breakdown emitted by mining container
-    ├── dataset/
-    │   ├── train_combined_iter${ITER}.csv
-    │   └── train_combined_iter${ITER}_provenance.csv  # source ∈ {base_train, previous_iter_train, mining_pool}
-    ├── train/                               # TAO train output for iter${ITER}
-    ├── inference/{best_val,latest}/
-    └── rca_results/<TS>/                    # next iteration's RCA reads inference/{best_val|latest}/inference.csv
-```
-
-A previous combined CSV's rows already include every prior contribution — assemble iter N+1 from `train_combined_iter${N}.csv` plus the new `mining_filter/mining_pool.csv`, not from `train/base/training_set.csv` again.
-
-## Safety & Gating
-
-- **One user gate.** The Pre-Flight Summary in `references/pre-flight.md` is the only confirmation point. Stop and wait for explicit approval before any side-effecting step; autonomous after.
-- **Path rule.** Every stage writes absolute host paths under `${RESULTS_DIR}/iter${ITER}/`; reject any config with `output: /results/...` or any path outside `<workspace>`. See *Invariants* in `references/stage-execution.md`.
-- **Disk is canonical.** Re-read `loop_log.jsonl` tail + `deft_state.json` before every stage; append exactly one `loop_log.jsonl` entry per stage via `scripts/log_stage.py` (never `echo`/inline `jq`). See `references/state-logging.md`.
-- **Hard stops, never auto-retried:** missing/empty/unpaired pre-gen dirs, missing or zero-row `mining_pool.csv`, mid-run pre-gen mutation, train/val leakage (mid-iteration and post-assembly checks), silent-drop, AMP allocation mismatch, CSV validation failure, missing reference file.
-- **No SDG bypass.** Synthetic rows go through the same k-NN as real rows; the loop never launches an SDG/AnomalyGen container in this EA variant.
+Hard-stop and never auto-retry on: any stage `status=error`; train/validation leakage; a missing or zero-row mining pool; a failed CSV existence check; silent-drop; AMP allocation mismatch; a PAIDF-incompatible AnomalyGen fine-tuned checkpoint; a missing AnomalyGen Guardrail checkpoint; or an SDG log showing disabled screening. The loop stops when the KPI target is met, `max_iterations` is reached, or an unrecoverable gate fires. Each terminal path commits `loop_stop` through `commit_stage.py`, then follows the loop-end sequence in `references/pipeline-and-state.md`.
